@@ -98,7 +98,9 @@ export class Engine {
     bg: 0.55,
     bgLift: 0.18,
     grainSize: 0.0042,
-    grainLight: 0.00011,
+    /** total light of every grain in flight at full glow, in the scene lights' units */
+    grainPower: 1.2,
+    glow: 0.12,
     sceneLight: 1,
     focus: -0.55,
     aperture: 0.014,
@@ -638,7 +640,7 @@ export class Engine {
       bins[bin * 4 + 3] += b
       grainSum += b
     }
-    const scaleG = (g.n / this.sample.length) * k.grainLight
+    const scaleG = k.grainPower / (1.6 * this.sample.length)
     for (let b = 0; b < 8; b++) {
       const w = bins[b * 4 + 3]
       if (w <= 0) continue
@@ -655,7 +657,7 @@ export class Engine {
       const l = L[i]
       lights.set([l.pos[0], l.pos[1], l.pos[2], 0, l.col[0] * l.p, l.col[1] * l.p, l.col[2] * l.p, 0], i * 8)
     }
-    const glow: V3 = [glowSum[0] * 6, glowSum[1] * 6, glowSum[2] * 6]
+    const glow: V3 = [glowSum[0] * k.glow, glowSum[1] * k.glow, glowSum[2] * k.glow]
 
     // shadow camera along the key light
     const kd = ENV_KEY_DIR

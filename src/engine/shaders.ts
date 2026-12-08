@@ -795,13 +795,14 @@ void main() {
     vec3 n2 = (P2 - uC) / R_IN;
     bool water = (P2.y - uC.y) < WATER_Y;
     float eta = water ? N_GLASS / N_WATER : N_GLASS;
-    vec3 t2 = refract(t1, -n2, eta);
-    float c2 = max(dot(-t1, -n2), 0.0);
+    // normals passed to refract() face against the ray
+    vec3 t2 = refract(t1, n2, eta);
+    float c2 = max(dot(-t1, n2), 0.0);
     float F2 = dot(t2, t2) < 0.5 ? 1.0 : fresnel(c2, water ? 0.003 : 0.04);
     // light that passes straight through the water and out of the back
     vec3 behind;
     if (dot(t2, t2) < 0.5) {
-      behind = outside(P2, reflect(t1, -n2), 1.0) * 0.8;
+      behind = outside(P2, reflect(t1, n2), 1.0) * 0.8;
     } else {
       vec2 h3 = sph(P2, t2, R_IN);
       vec3 P3 = P2 + t2 * max(h3.y, 0.0);
@@ -816,11 +817,11 @@ void main() {
         behind = (outside(Pw, vec3(dir.x, -abs(dir.y), dir.z), 2.0) * 0.5 + uGlow * 0.25) * Fw + outside(Pw, t2, 1.0) * (1.0 - Fw);
       } else {
         vec3 n3 = (P3 - uC) / R_IN;
-        vec3 t3 = refract(dir, n3, water ? N_WATER / N_GLASS : 1.0 / N_GLASS);
+        vec3 t3 = refract(dir, -n3, water ? N_WATER / N_GLASS : 1.0 / N_GLASS);
         if (dot(t3, t3) < 0.5) t3 = reflect(dir, n3);
         vec2 h4 = sph(P3, t3, R_OUT);
         vec3 P4 = P3 + t3 * max(h4.y, 0.0);
-        vec3 t4 = refract(t3, (P4 - uC) / R_OUT, N_GLASS);
+        vec3 t4 = refract(t3, -(P4 - uC) / R_OUT, N_GLASS);
         if (dot(t4, t4) < 0.5) t4 = t3;
         behind = outside(P4, t4, 1.5) * tint;
         if (P3.y - uC.y < COLLAR_Y + 0.02) behind = vec3(0.03, 0.02, 0.012) + uGlow * 0.15;
@@ -828,7 +829,7 @@ void main() {
     }
     vec3 through = inner.rgb + behind * (1.0 - inner.a);
     // the inside of the glass mirrors the lit water near the rim
-    vec3 innerRefl = uGlow * 0.5 + outside(P2, reflect(t1, -n2), 2.0) * 0.4;
+    vec3 innerRefl = uGlow * 0.5 + outside(P2, reflect(t1, n2), 2.0) * 0.4;
     col = mix(through, innerRefl, F2) * tint;
   } else {
     // a ray that only crosses the shell: the thick, dark-and-bright rim
