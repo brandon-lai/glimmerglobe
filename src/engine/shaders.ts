@@ -131,6 +131,7 @@ layout(location = 2) in vec3 aCol;
 layout(location = 3) in float aMat;
 layout(location = 4) in float aKey;
 layout(location = 5) in float aAO;
+layout(location = 6) in float aSub;
 out vec3 vW;
 out vec3 vN;
 out vec3 vCol;
@@ -138,6 +139,7 @@ out vec3 vL;
 flat out int vMat;
 out float vKey;
 out float vAO;
+out float vSub;
 void main() {
   vec3 P = uC + uRot * aPos;
   vW = P;
@@ -147,6 +149,7 @@ void main() {
   vMat = int(aMat + 0.5);
   vKey = aKey;
   vAO = aAO;
+  vSub = aSub;
   gl_Position = uVP * vec4(lensMap(P), 1.0);
 }
 `
@@ -167,6 +170,7 @@ in vec3 vL;
 flat in int vMat;
 in float vKey;
 in float vAO;
+in float vSub;
 layout(location = 0) out vec4 o;
 
 float shadowAt(vec3 P, vec3 N) {
@@ -184,17 +188,52 @@ float snowH(vec3 p) {
   return vnoise3(p * 13.0) * 0.006 + vnoise3(p * 47.0) * 0.0017 + vnoise3(p * 160.0) * 0.00045;
 }
 
+// flakes packed against the glass: x how far inside its flake, y the flake's own random, zw its centre
+vec4 flakeCells(vec2 p, float per) {
+  vec2 ip = floor(p), fp = fract(p);
+  float d1 = 8.0, d2 = 8.0;
+  vec2 c1 = vec2(0.0), c2 = vec2(0.0);
+  for (int j = -1; j <= 1; j++)
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = vec2(float(i), float(j));
+      vec2 c = ip + g;
+      c.x = mod(c.x, per);
+      vec2 r = g + vec2(hash12(c), hash12(c + 17.31)) * 0.9 + 0.05 - fp;
+      float d = dot(r, r);
+      if (d < d1) { d2 = d1; c2 = c1; d1 = d; c1 = c; }
+      else if (d < d2) { d2 = d; c2 = c; }
+    }
+  // some neighbours are one chip: no edge between them, and the bigger chip shares one tilt
+  bool merged = hash12(c1 + c2 + 0.37) < 0.45;
+  vec2 own = merged ? min(c1, c2) + max(c1, c2) * 0.013 : c1;
+  return vec4(merged ? 1.0 : sqrt(d2) - sqrt(d1), hash12(own + 5.17), own);
+}
+
 void main() {
   vec2 rv = reveal(vL, vKey);
   if (rv.x < 0.5) discard;
   vec3 N = normalize(vN);
-  if (!gl_FrontFacing) N = -N;
+  // needles are lit as a volume of foliage, so their normals are not flipped per side
+  if (!gl_FrontFacing && vMat != 6) N = -N;
   if (vMat == 0) {
     const float e = 0.0012;
     float h0 = snowH(vL);
     vec3 g = vec3(snowH(vL + vec3(e, 0.0, 0.0)), snowH(vL + vec3(0.0, e, 0.0)), snowH(vL + vec3(0.0, 0.0, e))) - h0;
     g = uRot * (g / e);
     N = normalize(N - (g - N * dot(g, N)));
+  }
+  float packed = 0.0, flakeEdge = 1.0, flakeId = 0.5;
+  if (vMat == 0 && vSub > 0.0) {
+    // below the drift line the snow is seen side-on through the glass: single flakes, each at its own tilt
+    packed = smoothstep(0.0, 0.012, vSub);
+    // a whole number of flakes round the wall, so the pattern closes without a seam
+    vec2 fp = vec2(atan(vL.x, vL.z) / (2.0 * PI) * 130.0, vL.y / 0.04);
+    fp += (vec2(vnoise3(vL * 31.0), vnoise3(vL * 31.0 + 7.0)) - 0.5) * 0.9;
+    vec4 fc = flakeCells(fp, 130.0);
+    flakeEdge = mix(1.0, smoothstep(0.0, 0.14, fc.x), packed);
+    flakeId = fc.y;
+    vec3 tilt = vec3(hash12(fc.zw + 2.3), hash12(fc.zw + 7.9), hash12(fc.zw + 4.1)) - 0.5;
+    N = normalize(N + uRot * tilt * 0.9 * packed);
   }
   vec3 V = normalize(uEye - vW);
   vec3 alb = vCol;
@@ -204,7 +243,7 @@ void main() {
   if (m == 0) {
     alb *= 0.86 + 0.14 * vnoise3(vL * 70.0);
     sparkle = 1.0;
-    rough = 0.6;
+    rough = mix(0.6, 0.32, packed);
   } else if (m == 1) {
     float f = fract(vL.y / 0.0185);
     float grain = vnoise3(vL * vec3(9.0, 120.0, 9.0));
@@ -253,11 +292,9 @@ void main() {
 
   // light
   float ao = vAO;
-  // settled snow darkens a little where it runs under the glass, and scatters light round to its shaded side
-  if (m == 0) ao *= mix(0.8, 1.0, smoothstep(0.8, 0.55, length(vL.xz)));
   vec3 diff = (m == 0 ? mix(shIrr(N), shIrr(vec3(0.0, 1.0, 0.0)), 0.4) : shIrr(N)) * ao;
   vec3 cell = floor(vL * 420.0);
-  float glintOn = sparkle * step(0.9, hash13(cell));
+  float glintOn = sparkle * step(0.9, hash13(cell)) * (1.0 - 0.6 * packed);
   vec3 fn = normalize(vec3(hash13(cell + 1.7), hash13(cell + 3.1), hash13(cell + 5.3)) * 2.0 - 1.0 + N * 1.2);
   vec3 glint = vec3(0.0);
   vec3 spec = vec3(0.0);
@@ -292,14 +329,20 @@ void main() {
     glint += E * pow(max(dot(reflect(-V, fn), Ld), 0.0), 90.0);
   }
   float nv = max(dot(N, V), 0.0);
-  vec3 F = F0 + (1.0 - F0) * pow(1.0 - nv, 5.0);
+  // needles are thin and matte: no grazing mirror, which drew the core cone's outline
+  vec3 F = F0 + (1.0 - F0) * pow(1.0 - nv, 5.0) * (m == 6 ? 0.1 : 1.0);
   vec3 R = reflect(-V, N);
   vec3 envSpec = envL(R, rough * 7.0) * ao;
   if (m == 0) {
-    // a heap of snow carries the light that lands on its top round to the sides seen through the glass
-    float side = smoothstep(-0.52, -0.62, vL.y);
+    // light landing on top of the drift soaks down through the packed flakes, fading and cooling with depth
+    float fromTop = exp(-vSub / 0.14);
     vec3 top = shIrr(vec3(0.0, 1.0, 0.0)) + uKeyCol * max(normalize(uKeyDir).y, 0.0) / PI * 0.6;
-    diff = mix(diff, max(diff, top * 0.9), side * 0.7);
+    // each chip faces its own way: some catch the light from above and the room, some sit in their neighbours' shade
+    float face = clamp(0.84 + 0.42 * (dot(N, normalize(vec3(0.0, 0.8, 0.0) + V)) - 0.6), 0.6, 1.12);
+    diff = mix(diff, max(diff, top * mix(0.88, 1.08, fromTop)) * face, packed);
+    alb *= mix(vec3(1.0), mix(vec3(0.9, 0.92, 0.95), vec3(1.0), fromTop), packed);
+    alb *= mix(0.8, 1.0, flakeEdge) * mix(1.0, 0.9 + 0.14 * flakeId, packed);
+    envSpec = mix(envSpec, vec3(dot(envSpec, vec3(0.3, 0.55, 0.15))) * 0.6, packed);
     // snow scatters cool in its own shade
     float lit = clamp(dot(diff, vec3(0.3, 0.5, 0.2)) * 1.4, 0.0, 1.0);
     alb *= mix(vec3(0.9, 0.94, 1.0), vec3(1.0), lit);
@@ -353,12 +396,14 @@ void main() {
 /** Closed-form grain path. Mirrored exactly by grains.ts. */
 export const GRAIN_PATH = /* glsl */ `
 const float A_BLEND = 0.8;
+const float POUR_BLEND = 1.8;
 const float SETTLE = 1.3;
+uniform float uDrift;   // 1 while time runs, 0 under reduced motion
 float Fw(float tau) { tau = max(tau, 0.0); return tau < SETTLE ? tau * tau / (2.0 * SETTLE) : tau - 0.5 * SETTLE; }
 // seed: rw yw phase size; A: start t0; B: target tL; C: omega kind startLanded entering
 vec3 grainPath(float t, vec4 sd, vec4 A, vec4 B, vec4 C, float lag, out float state) {
   if (t < A.w) { state = C.z > 0.5 ? 2.0 : 0.0; return A.xyz; }
-  float a = smoothstep(A.w, A.w + A_BLEND, t);
+  float a = smoothstep(A.w, A.w + (C.w > 0.5 ? POUR_BLEND : A_BLEND), t);
   float b = smoothstep(B.w - SETTLE, B.w, t);
   float f = a * (1.0 - b);
   float th = atan(B.x, B.z) - C.x * Fw(B.w - t) + lag * f;
@@ -370,7 +415,16 @@ vec3 grainPath(float t, vec4 sd, vec4 A, vec4 B, vec4 C, float lag, out float st
   y += turb.y;
   r = min(r, sqrt(max(R_IN * R_IN - y * y, 0.0)) - 0.035 * f);
   state = t < B.w ? 1.0 : 2.0;
-  return vec3(r * sin(th) + turb.x, y, r * cos(th) + turb.z);
+  vec3 q = vec3(r * sin(th) + turb.x, y, r * cos(th) + turb.z);
+  if (C.y > 2.5 && t > B.w) {
+    // light that never lands rides a slow current round the globe, rising and sinking a little
+    float s = t - B.w;
+    float ang = atan(B.x, B.z) + uDrift * (0.05 + 0.08 * sd.w) * Fw(s);
+    float yy = B.y + uDrift * 0.06 * (1.0 - cos(s * (0.11 + 0.12 * sd.z)));
+    float rr = min(length(B.xz), sqrt(max(R_IN * R_IN - yy * yy, 0.0)) - 0.04);
+    q = vec3(rr * sin(ang), yy, rr * cos(ang));
+  }
+  return q;
 }
 // brightness of a grain in each state; C.z holds 1 + the kind it rested as
 float restBase(float kind) { return kind > 1.5 ? 0.15 : kind > 0.5 ? 0.6 : 0.0; }
@@ -388,6 +442,11 @@ float grainGlow(float t, vec4 sd, vec4 A, vec4 B, vec4 C, float state) {
     return g * (0.8 + 0.2 * tw) * (1.0 + 0.6 * smoothstep(B.w - 0.4, B.w, t));
   }
   if (t < A.w) return restGlow(C.z - 1.0, tw, 99.0);
+  if (C.y > 2.5) {
+    float sl = 0.5 + 0.5 * sin(t * (0.5 + 0.8 * sd.z) + sd.z * 40.0);
+    float rest = 0.3 + 0.5 * sl * sl;
+    return rest + (1.5 - rest) * exp(-(t - B.w) * 1.5);
+  }
   return restGlow(C.y, tw, t - B.w);
 }
 `
@@ -408,21 +467,38 @@ layout(location = 3) in vec4 aC;
 out vec2 vQ;
 out float vB;
 out vec3 vTint;
+out float vK;
 void main() {
   float state;
   vec3 p = grainPath(uTime, aSeed, aA, aB, aC, uLag, state);
   float b = grainGlow(uTime, aSeed, aA, aB, aC, state) * uFadeAll;
   vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
   if (b < 0.004) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float kind = uTime < aA.w && aC.z > 0.5 ? aC.z - 1.0 : aC.y;
+  bool drifting = kind > 2.5 && state > 1.5;
+  // a few big soft orbs among many fine grains, and most of them dim
+  float h = fract(aSeed.z * 13.7 + aSeed.w * 3.1);
+  float sz = exp2((aSeed.w - 0.5) * 1.6) * (drifting ? 1.3 : state > 1.5 ? 0.8 : 1.0);
+  b *= 0.4 + 1.6 * h * h * h;
+  // the jets leaving the nozzle are the brightest light in the globe, so the currents read from the top down
+  if (state < 1.5) b *= 0.6 + 0.75 * exp(-length(p - vec3(0.0, 0.78, 0.0)) * 3.5);
   vec4 c = uVP * vec4(lensMap(uC + uRot * p), 1.0);
-  float s = uSize * (0.75 + 0.5 * aSeed.w) * (state > 1.5 ? 0.8 : 1.0);
-  c.xy += q * s * uPx * c.w;
+  // a short exposure: grains in a current draw a streak along it
+  float st0;
+  vec3 pp = grainPath(uTime - 0.02, aSeed, aA, aB, aC, uLag, st0);
+  vec4 cp = uVP * vec4(lensMap(uC + uRot * pp), 1.0);
+  vec2 dv = (c.xy / c.w - cp.xy / cp.w) / uPx;
+  float len = length(dv);
+  vec2 dir = len > 1e-3 ? dv / len : vec2(1.0, 0.0);
+  float s = uSize * sz;
+  float k = min(len * 0.5, s * 5.0) / s;
+  c.xy += (dir * q.x * s * (1.0 + k) + vec2(-dir.y, dir.x) * q.y * s) * uPx * c.w;
   gl_Position = c;
   vQ = q;
-  vB = b;
-  float kind = uTime < aA.w && aC.z > 0.5 ? aC.z - 1.0 : aC.y;
-  vTint = mix(vec3(1.0, 0.6, 0.26), vec3(1.0, 0.85, 0.62), aSeed.w);
-  if (kind > 1.5) vTint = vec3(0.85, 0.9, 1.0);
+  vK = k;
+  vB = b / (1.0 + 0.7 * k);
+  vTint = mix(vec3(1.0, 0.5, 0.17), vec3(1.0, 0.74, 0.45), aSeed.w);
+  if (kind > 1.5 && kind < 2.5) vTint = vec3(0.85, 0.9, 1.0);
 }
 `
 
@@ -430,13 +506,15 @@ export const GRAIN_FS = /* glsl */ `
 in vec2 vQ;
 in float vB;
 in vec3 vTint;
+in float vK;
 out vec4 o;
 void main() {
-  float d = dot(vQ, vQ);
+  float ax = max(abs(vQ.x) * (1.0 + vK) - vK, 0.0);
+  float d = ax * ax + vQ.y * vQ.y;
   if (d > 1.0) discard;
   float core = exp(-d * 9.0);
   float halo = exp(-d * 3.0) * 0.35;
-  o = vec4(vTint * vB * (core * 2.6 + halo) * 1.6, 0.0);
+  o = vec4(vTint * vB * (core * 2.6 + halo) * 1.3, 0.0);
 }
 `
 
@@ -516,8 +594,10 @@ void main() {
   float an = atan(q.y, q.x);
   float rag = 1.0 + k * (0.16 * sin(an * 3.0 + vShape.x * 5.0) + 0.1 * sin(an * 5.0 - vShape.y * 7.0));
   float d = dot(q, q) * rag * rag;
+  // the chip's outline is softened over about a pixel, whatever its size
+  float w = clamp(fwidth(d) * 1.5, 0.3, 1.0);
   if (d > 1.0) discard;
-  float a = mix(smoothstep(1.0, 0.25, d), smoothstep(1.0, 0.7, d), k) * vA * 0.9 * mix(1.0, 0.75 + 0.25 * vShape.z, k);
+  float a = mix(smoothstep(1.0, 0.25, d), smoothstep(1.0, 1.0 - w, d), k) * vA * 0.9 * mix(1.0, 0.75 + 0.25 * vShape.z, k);
   o = vec4(vColF * a, a);
 }
 `
@@ -564,6 +644,9 @@ uniform vec3 uC;
 uniform sampler2D uCaustic;
 uniform vec3 uGlow;       // average light leaving the globe
 uniform vec2 uRing;       // arrival ring at the seal: spread (radians from the front), brightness
+uniform float uFocus;
+// alpha carries a signed blur amount, (d - focus) / d, which survives MSAA averaging; the room is pre-blurred, so 0
+float sOf(float d) { return (d - uFocus) / d; }
 float sphereHit(vec3 ro, vec3 rd, vec3 c, float r) {
   vec3 oc = ro - c;
   float b = dot(oc, rd);
@@ -666,11 +749,11 @@ void main() {
   // the far edge of the table is well behind the focus, so it melts into the room
   float e = t > 0.0 ? smoothstep(TABLE_BACK - 0.9, TABLE_BACK + 0.7, p.z - uC.z) : 0.0;
   if (e > 0.0) {
-    o = vec4(mix(room, shadeTable(p, -rd), e), t);
+    o = vec4(mix(room, shadeTable(p, -rd), e), e * sOf(t));
     vec4 cp = uVP * vec4(p, 1.0);
     gl_FragDepth = clamp(cp.z / cp.w * 0.5 + 0.5, 0.0, 1.0);
   } else {
-    o = vec4(room, 1e4);
+    o = vec4(room, 0.0);
     gl_FragDepth = 1.0;
   }
 }
@@ -716,8 +799,10 @@ void main() {
   vec3 Ld = normalize(uKeyDir);
   float sh = occlusion(vW + N * 0.01, Ld, 0.06);
   vec3 col;
-  // what a reflection sees: the room, or the glowing globe above, or the table below
-  vec3 envR = envL(R, 0.0);
+  // what a reflection sees: the room, or the glowing globe above, or the table below. The clear coat is
+  // not a perfect mirror, and on a curved surface the reflection is filtered by how fast it sweeps.
+  float lodR = clamp(log2(max(length(fwidth(R)) * 163.0, 1.0)) + 1.6, 0.0, 7.0);
+  vec3 envR = envL(R, lodR);
   float tg = sphereHit(vW, R, uC, R_OUT);
   if (tg > 0.0 && (vW + R * tg).y > COLLAR_Y) envR = uGlow * 1.3 + envR * 0.3;
   if (R.y < 0.0) {
@@ -743,22 +828,25 @@ void main() {
   } else if (vMat == 20) {
     // walnut: open grain under a clear coat
     float ang = atan(vL.x, vL.z);
-    vec2 g = vec2(ang * 3.0, vL.y * 26.0 + vnoise2(vec2(ang * 5.0, vL.y * 8.0)) * 1.5);
-    float grain = vnoise2(g * vec2(2.0, 6.0)) * 0.6 + vnoise2(g * vec2(9.0, 30.0)) * 0.4;
-    vec3 alb = mix(vec3(0.06, 0.03, 0.016), vec3(0.2, 0.105, 0.05), grain);
+    vec2 g = vec2(ang * 3.0, vL.y * 26.0 + vnoise2(vec2(ang * 1.6, vL.y * 3.0)) * 0.7);
+    float grain = vnoise2(g * vec2(1.2, 6.0)) * 0.65 + vnoise2(g * vec2(6.0, 34.0)) * 0.35;
+    float pore = vnoise2(vec2(ang * 260.0, vL.y * 900.0));
+    vec3 alb = mix(vec3(0.06, 0.03, 0.016), vec3(0.2, 0.105, 0.05), grain) * (0.9 + 0.1 * pore);
     vec3 diff = alb * (shIrr(N) + uKeyCol * max(dot(N, Ld), 0.0) * sh / PI + spill);
     float F = fresnel(nv, 0.045);
     vec3 H = normalize(Ld + V);
     float nh = max(dot(N, H), 0.0);
-    float a2 = 0.012;
+    float a2 = 0.03;
     float D = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
     col = diff + F * (envR + uKeyCol * D * 0.25 * max(dot(N, Ld), 0.0) * sh);
+    // where the foot meets the table no light gets in, and its underside must not mirror the table it sits on
+    col *= mix(0.06, 1.0, smoothstep(0.002, 0.016, vW.y - uC.y - TABLE_Y));
   } else {
     col = vCol * (shIrr(N) + spill) + fresnel(nv, 0.04) * envR * 0.5;
     float ang = abs(atan(vW.x - uC.x, vW.z - uC.z));
     col += vec3(1.0, 0.75, 0.4) * uRing.y * 6.0 * smoothstep(uRing.x + 0.25, uRing.x - 0.05, ang);
   }
-  o = vec4(col, length(vW - uEye));
+  o = vec4(col, sOf(length(vW - uEye)));
 }
 `
 
@@ -769,7 +857,7 @@ void main() {
 export const GLASS_FS = /* glsl */ `
 ${COMMON}
 ${LIGHTS}
-uniform sampler2D uExt;     // exterior colour, a = distance
+uniform sampler2D uExt;     // exterior colour, a = signed blur
 uniform sampler2D uInt;     // interior colour, a = coverage
 uniform mat4 uInvVP;
 uniform vec3 uEye;
@@ -780,8 +868,10 @@ uniform float uWeave;       // 0..1 arrival of the glass
 uniform float uTime;
 uniform vec2 uRes;
 uniform sampler2D uCaustic;
+uniform float uFocus;
 in vec2 vUv;
 layout(location = 0) out vec4 o;
+float sOf(float d) { return (d - uFocus) / d; }
 
 vec2 sph(vec3 ro, vec3 rd, float r) {
   vec3 oc = ro - uC;
@@ -815,15 +905,24 @@ void main() {
   vec4 b = uInvVP * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
   vec3 ro = uEye;
   vec3 rd = normalize(b.xyz / b.w - ro);
-  // how far the ray passes from the centre, in pixels near the silhouette, for a clean edge
+  // Everything that needs screen derivatives is worked out before the first branch. The outer hit
+  // is continued past the silhouette (to the ray's closest approach) so neighbouring pixels agree.
   vec3 oc0 = ro - uC;
-  float dp = length(oc0 - dot(oc0, rd) * rd);
+  float bq = dot(oc0, rd);
+  vec3 cl = oc0 - bq * rd;
+  float dp = length(cl);
   float cover = clamp((R_OUT - dp) / max(fwidth(dp), 1e-5), 0.0, 1.0);
-  vec2 h1 = sph(ro, rd, R_OUT);
-  if (h1.x < 0.0 || h1.x > ext.a) { o = ext; return; }
-  vec3 P1 = ro + rd * h1.x;
-  vec3 n1 = (P1 - uC) / R_OUT;
-  if (P1.y - uC.y < COLLAR_Y + 0.004) { o = ext; return; }
+  float t1h = -bq - sqrt(max(R_OUT * R_OUT - dp * dp, 0.0));
+  vec3 P1 = ro + rd * t1h;
+  vec3 n1 = normalize(P1 - uC);
+  // the glass sits in the collar: a soft cut, one pixel wide
+  float py = P1.y - uC.y - (COLLAR_Y + 0.004);
+  cover *= clamp(py / max(fwidth(py), 1e-5) + 0.5, 0.0, 1.0);
+  vec3 r1 = reflect(rd, n1);
+  // the mirrored room is filtered by how fast the reflection sweeps across this pixel (163 texels per radian)
+  float lodR = clamp(log2(max(length(fwidth(r1)) * 163.0, 1.0)), 0.0, 7.0);
+  // The camera is always above the collar, so the base never stands in front of the glass.
+  if (cover <= 0.0 || t1h < 0.0) { o = ext; return; }
 
   // arrival: the glass is spun up from the collar in a rising helix
   vec3 lp = transpose(uRot) * (P1 - uC);
@@ -841,8 +940,7 @@ void main() {
 
   float c1 = max(dot(-rd, n1), 0.0);
   float F1 = fresnel(c1, 0.04);
-  vec3 r1 = reflect(rd, n1);
-  vec3 refl = outside(P1, r1, 0.0);
+  vec3 refl = outside(P1, r1, lodR);
   // reflections of the table and the warm room are strongest low on the globe
   vec3 t1 = refract(rd, n1, 1.0 / N_GLASS);
   vec2 h2 = sph(P1, t1, R_IN);
@@ -883,7 +981,10 @@ void main() {
         vec3 t4 = refract(t3, -(P4 - uC) / R_OUT, N_GLASS);
         if (dot(t4, t4) < 0.5) t4 = t3;
         // the camera focuses on the miniature, so the room behind the lens is soft
-        behind = outside(P4, t4, 3.6) * tint;
+        // near the rim the lens squeezes the room into a thin band, so its blur is squeezed too
+        behind = outside(P4, t4, mix(2.4, 4.2, smoothstep(0.12, 0.6, c1))) * tint;
+        float lum = dot(behind, vec3(0.3, 0.55, 0.15));
+        behind = mix(vec3(lum), behind, 0.45) * mix(1.0, 0.7, smoothstep(0.05, 0.3, lum));
         if (P3.y - uC.y < COLLAR_Y + 0.02) behind = vec3(0.03, 0.02, 0.012) + uGlow * 0.15;
       }
     }
@@ -906,18 +1007,12 @@ void main() {
   vec3 Hh = normalize(Ld - rd);
   float g1 = pow(max(dot(n1, Hh), 0.0), 900.0) * 40.0;
   col += uKeyCol * g1 * uRoom;
-  // where the glass turns away it mirrors more of the room, then gathers it into one thin bright line
-  float edge = 1.0 - c1;
-  col = mix(col, refl, smoothstep(0.78, 0.95, edge) * 0.5);
-  float line = smoothstep(0.86, 0.96, edge) * (1.0 - smoothstep(0.99, 0.9995, edge));
-  // thick glass pipes the room's light round the shell and lets it out where the wall is seen edge-on
-  vec3 pipe = (shIrr(n1) + shIrr(-n1) + shIrr(vec3(0.0, 1.0, 0.0))) * 0.7;
-  vec3 rimSrc = max(envL(n1, 3.0) * 1.6, pipe) + uKeyCol * pow(max(dot(n1, Ld) * 0.5 + 0.5, 0.0), 3.0) * 0.5 + uGlow * 0.6;
-  col += rimSrc * line;
-  vec3 shownCol = mix(ext.rgb, col, shown * cover);
-  shownCol += vec3(1.0, 0.72, 0.38) * thread * 5.0;
-  float dist = inner.a > 0.5 && shown > 0.5 ? length(P1 - uEye) + 0.6 : length(P1 - uEye);
-  o = vec4(shownCol, dist);
+  float a = shown * cover;
+  vec3 shownCol = mix(ext.rgb, col, a);
+  shownCol += vec3(1.0, 0.72, 0.38) * thread * 5.0 * cover;
+  // the miniature, not the glass in front of it, decides the blur where it shows
+  float dist = length(P1 - uEye) + 0.6 * clamp(inner.a, 0.0, 1.0) * shown;
+  o = vec4(shownCol, mix(ext.a, sOf(dist), a));
 }
 `
 
@@ -965,16 +1060,15 @@ void main() {
 }
 `
 
-/** Half-resolution depth-of-field gather; alpha of the source is distance from the eye. */
+/** Half-resolution depth-of-field gather; alpha of the source is the signed blur (d - focus) / d. */
 export const DOF_FS = /* glsl */ `
 uniform sampler2D uSrc;
 uniform vec2 uTexel;
-uniform float uFocus;
 uniform float uAperture;
 uniform float uMaxR;
 in vec2 vUv;
 out vec4 o;
-float coc(float d) { return d > 5e3 ? 0.0 : clamp(uAperture * abs(d - uFocus) / d, 0.0, uMaxR); }
+float coc(float s) { return clamp(uAperture * abs(s), 0.0, uMaxR); }
 void main() {
   vec4 c0 = texture(uSrc, vUv);
   float r0 = coc(c0.a);
@@ -1001,7 +1095,6 @@ uniform sampler2D uDof;
 uniform sampler2D uBloom;
 uniform float uBloomK;
 uniform float uExpo;
-uniform float uFocus;
 uniform float uAperture;
 uniform float uMaxR;
 uniform vec2 uRes;
@@ -1010,7 +1103,7 @@ out vec4 o;
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
-float coc(float d) { return d > 5e3 ? 0.0 : clamp(uAperture * abs(d - uFocus) / d, 0.0, uMaxR); }
+float coc(float s) { return clamp(uAperture * abs(s), 0.0, uMaxR); }
 void main() {
   vec4 s = texture(uSrc, vUv);
   vec4 d = texture(uDof, vUv);

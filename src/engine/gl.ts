@@ -128,6 +128,64 @@ export function freeTarget(gl: GL, t: Target | undefined) {
   if (t.depth && t.depth !== t.tex) gl.deleteTexture(t.depth)
 }
 
+/** A multisampled half-float colour and depth pair, resolved into a texture target with blit(). */
+export interface MSTarget {
+  fb: WebGLFramebuffer
+  color: WebGLRenderbuffer
+  depth: WebGLRenderbuffer
+  w: number
+  h: number
+}
+
+/** The most samples (up to max) the device offers for half-float colour; 0 means no multisampling. */
+export function msSamples(gl: GL, max = 4) {
+  const s = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) as Int32Array | null
+  if (!s || !s.length) return 0
+  const fit = Array.from(s).filter((n) => n <= max)
+  return fit.length ? Math.max(...fit) : 0
+}
+
+export function msTarget(gl: GL, w: number, h: number, samples: number): MSTarget | undefined {
+  if (samples < 2) return undefined
+  const fb = gl.createFramebuffer()!
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
+  const color = gl.createRenderbuffer()!
+  gl.bindRenderbuffer(gl.RENDERBUFFER, color)
+  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA16F, w, h)
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color)
+  const depth = gl.createRenderbuffer()!
+  gl.bindRenderbuffer(gl.RENDERBUFFER, depth)
+  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h)
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth)
+  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  gl.bindRenderbuffer(gl.RENDERBUFFER, null)
+  const t = { fb, color, depth, w, h }
+  if (!ok) {
+    freeMS(gl, t)
+    return undefined
+  }
+  return t
+}
+
+export function freeMS(gl: GL, t: MSTarget | undefined) {
+  if (!t) return
+  gl.deleteFramebuffer(t.fb)
+  gl.deleteRenderbuffer(t.color)
+  gl.deleteRenderbuffer(t.depth)
+}
+
+/** Resolves the multisampled colour into dst; depth is thrown away. */
+export function resolveMS(gl: GL, ms: MSTarget, dst: Target) {
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms.fb)
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dst.fb)
+  gl.blitFramebuffer(0, 0, ms.w, ms.h, 0, 0, dst.w, dst.h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms.fb)
+  gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
+}
+
 export interface MeshGL {
   vao: WebGLVertexArrayObject
   count: number

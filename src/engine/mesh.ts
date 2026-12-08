@@ -1,8 +1,8 @@
 import { type V3, rng } from "./math"
 
-/** Interleaved vertex: pos3 nrm3 col3 mat1 key1 ao1 */
-export const STRIDE = 12
-export const LAYOUT = [3, 3, 3, 1, 1, 1]
+/** Interleaved vertex: pos3 nrm3 col3 mat1 key1 ao1 sub1 (depth under a snow surface, for light soaking in) */
+export const STRIDE = 13
+export const LAYOUT = [3, 3, 3, 1, 1, 1, 1]
 
 export type Xf = (p: V3) => V3
 
@@ -13,7 +13,7 @@ export class Mesh {
     return this.v.length / STRIDE
   }
   vert(p: V3, n: V3, c: V3, mat: number) {
-    this.v.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], mat, 0, 1)
+    this.v.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], mat, 0, 1, 0)
     return this.count - 1
   }
   tri(a: number, b: number, c: number) {

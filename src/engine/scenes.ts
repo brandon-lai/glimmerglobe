@@ -1,5 +1,7 @@
 import { GROUND_Y, RI } from "./globe"
-import { type V3, clamp, rng } from "./math"
+import { type V3, clamp, rng, v3 } from "./math"
+
+const { norm, cross } = v3
 import { Mesh, STRIDE, bakeAO, lathe, rbox, rotX, rotY, smoothNormals, sphere } from "./mesh"
 
 /** Material ids shared with the interior shader. */
@@ -22,7 +24,7 @@ export interface Scene {
   id: SceneId
   mesh: Mesh
   lights: SceneLight[]
-  /** grain targets, five floats each: x y z key kind (0 settles, 1 stays lit, 2 sparkle) */
+  /** grain targets, five floats each: x y z key kind (0 settles, 1 stays lit, 2 sparkle, 3 drifts) */
   targets: Float32Array
 }
 
@@ -53,35 +55,46 @@ function setKeys(m: Mesh, from: number, to: number, f: (p: V3, mat: number) => n
 }
 
 // ---------- ground ----------
-/** Snow floor out to the glass, with a skirt that follows the inner wall down into the base. */
-function ground(m: Mesh, h: Height, k0: number, k1: number) {
+/**
+ * Snow floor out to the glass. Near the wall it rises into drifts whose top meets the glass along an
+ * uneven line; below that a skirt pressed against the inner wall runs down into the base. Skirt
+ * vertices carry their depth under that line, so the shader can soak light from above down into it.
+ */
+function ground(m: Mesh, h: Height, k0: number, k1: number, seed = 3) {
   const from = m.count
-  const rings = 44
-  const segs = 128
+  const rings = 48
+  const segs = 160
+  const skirt = 9
+  const pr = rng(seed)
+  const ph = [pr() * 6.283, pr() * 6.283, pr() * 6.283]
+  const drift = (a: number) => Math.max(0, 0.028 + 0.02 * Math.sin(2 * a + ph[0]) + 0.013 * Math.sin(5 * a + ph[1]) + 0.007 * Math.sin(11 * a + ph[2]))
+  const rise = (f: number) => {
+    const t = clamp((f - 0.6) / 0.4, 0, 1)
+    return t * t * (3 - 2 * t)
+  }
   const edgeR = (a: number) => {
     let r = 0.8
-    for (let i = 0; i < 6; i++) {
-      const y = h(Math.sin(a) * r, Math.cos(a) * r)
+    for (let i = 0; i < 8; i++) {
+      const y = h(Math.sin(a) * r, Math.cos(a) * r) + drift(a)
       r = Math.sqrt(Math.max(RI * RI - y * y, 0)) - 0.004
     }
     return r
   }
-  const edges: number[] = []
-  for (let s = 0; s <= segs; s++) edges.push(edgeR((s / segs) * Math.PI * 2))
-  const skirt = 6
   for (let i = 0; i <= rings + skirt; i++)
     for (let s = 0; s <= segs; s++) {
       const a = (s / segs) * Math.PI * 2
+      const edge = edgeR(a)
+      const top = h(Math.sin(a) * edge, Math.cos(a) * edge) + drift(a)
       let r: number, y: number
       if (i <= rings) {
-        r = edges[s] * Math.pow(i / rings, 0.8)
-        y = h(Math.sin(a) * r, Math.cos(a) * r)
+        r = edge * Math.pow(i / rings, 0.8)
+        y = h(Math.sin(a) * r, Math.cos(a) * r) + drift(a) * rise(r / edge)
       } else {
-        const top = h(Math.sin(a) * edges[s], Math.cos(a) * edges[s])
-        y = top + ((-0.84 - top) * (i - rings)) / skirt
+        y = top + (-0.84 - top) * Math.pow((i - rings) / skirt, 1.4)
         r = Math.sqrt(Math.max(RI * RI - y * y, 0)) - 0.004
       }
-      m.vert([Math.sin(a) * r, y, Math.cos(a) * r], [0, 1, 0], SNOW, M.snow)
+      const v = m.vert([Math.sin(a) * r, y, Math.cos(a) * r], [0, 1, 0], SNOW, M.snow)
+      m.v[v * STRIDE + 12] = Math.max(0, top - y)
     }
   for (let i = 0; i < rings + skirt; i++)
     for (let s = 0; s < segs; s++) {
@@ -91,7 +104,7 @@ function ground(m: Mesh, h: Height, k0: number, k1: number) {
       m.tri(a + 1, b, b + 1)
     }
   smoothNormals(m, from)
-  const r = rng(3)
+  const r = rng(seed)
   setKeys(m, from, m.count, (p) => k0 + (k1 - k0) * Math.min(1, Math.hypot(p[0], p[2]) / 0.8) + (r() - 0.5) * 0.01)
 }
 
@@ -195,7 +208,7 @@ function fir(m: Mesh, o: FirOpts) {
   const core: [number, number][] = []
   for (let i = 0; i <= 12; i++) {
     const t = i / 12
-    core.push([0.004 + Rb * 0.6 * Math.pow(t, 1.05), H * (0.95 - 0.87 * t)])
+    core.push([0.004 + Rb * 0.45 * Math.pow(t, 1.05), H * (0.95 - 0.87 * t)])
   }
   lathe(m, core, 28, M.needles, [0.018, 0.05, 0.03], { at: o.at })
   const tips: { p: V3; t: number }[] = []
@@ -210,42 +223,51 @@ function fir(m: Mesh, o: FirOpts) {
       const droop = (0.06 * len) / 0.22 + 0.008
       const lift = 0.016
       const scale = 0.6 + (0.5 * len) / 0.22
-      const wAt = (u: number) => (0.055 * Math.pow(1 - u, 0.5) + 0.008) * scale
-      const hAt = (u: number) => 0.016 * (1 - u) + 0.005
       const yAt = (u: number) => y + lift * u - droop * u * u
       const dAt = (u: number) => 0.01 + u * len
-      const sections = 5, ring = 6
       const base = m.count
-      for (let s = 0; s <= sections; s++) {
-        const u = s / sections
-        const w = wAt(u) / 2, hh = hAt(u) / 2
-        for (let q = 0; q < ring; q++) {
-          const ang = (q / ring) * Math.PI * 2
-          const ca = Math.cos(ang), sa = Math.sin(ang)
-          const nx = ca / w, ny = sa / hh + 0.4 / hh
-          const nl = Math.hypot(nx, ny)
-          const shade = 0.75 + r() * 0.5
-          m.vert([ca * w * (1 + 0.2 * Math.sin(ang * 3 + s)), yAt(u) + sa * hh, dAt(u)], [nx / nl, ny / nl, 0], [0.03 * shade, 0.095 * shade, 0.05 * shade], M.needles)
+      // bottle-brush: fine needles all round a drooping twig, longest near the trunk and swept toward the tip
+      const nn = Math.round(18 + 100 * (len / 0.22))
+      for (let j = 0; j < nn; j++) {
+        const u = 0.02 + 0.98 * r()
+        const ty = lift - 2 * droop * u
+        const tl = Math.hypot(ty, len)
+        const T: V3 = [0, ty / tl, len / tl]
+        const Up: V3 = [0, T[2], -T[1]]
+        const phi = r() * Math.PI * 2
+        const sx = Math.cos(phi), su = Math.sin(phi) * 0.75 + 0.3
+        const d = norm([sx, Up[1] * su + T[1] * 0.6, Up[2] * su + T[2] * 0.6])
+        const L = (0.019 + 0.013 * r()) * scale * (1 - 0.45 * u)
+        const c: V3 = [0, yAt(u), dAt(u)]
+        const tip: V3 = [c[0] + d[0] * L, c[1] + d[1] * L, c[2] + d[2] * L]
+        const p1 = norm(cross(d, T[1] * T[1] + T[2] * T[2] > 0 ? T : [1, 0, 0]))
+        const p2 = norm(cross(d, p1))
+        const nrm = norm([d[0] * 0.6, 0.35 + d[1] * 0.6, 0.45 + d[2] * 0.6])
+        const sh = 0.7 + r() * 0.6
+        const cb: V3 = [0.016 * sh, 0.048 * sh, 0.028 * sh]
+        const ct: V3 = [0.045 * sh, 0.125 * sh, 0.07 * sh]
+        const w = 0.0013
+        for (const q of [p1, p2]) {
+          const v0 = m.vert([c[0] - q[0] * w, c[1] - q[1] * w, c[2] - q[2] * w], nrm, cb, M.needles)
+          m.vert([c[0] + q[0] * w, c[1] + q[1] * w, c[2] + q[2] * w], nrm, cb, M.needles)
+          m.vert(tip, nrm, ct, M.needles)
+          m.tri(v0, v0 + 1, v0 + 2)
         }
       }
-      const tip = m.vert([0, yAt(1) - 0.002, dAt(1) + 0.018], [0, 0.4, 0.92], [0.04, 0.12, 0.06], M.needles)
-      for (let s = 0; s < sections; s++)
-        for (let q = 0; q < ring; q++) {
-          const a0 = base + s * ring + q
-          const a1 = base + s * ring + ((q + 1) % ring)
-          m.tri(a0, a1, a0 + ring)
-          m.tri(a1, a1 + ring, a0 + ring)
-        }
-      for (let q = 0; q < ring; q++) m.tri(base + sections * ring + q, base + sections * ring + ((q + 1) % ring), tip)
       if (r() < o.snowy && t < 0.92) {
-        const u = 0.6
-        const slope = (lift - 2 * droop * u) / len
-        rbox(m, [wAt(u) * 0.78, 0.013, len * 0.52], 0.006, M.snow, SNOW, {
-          seg: 3,
-          disp: lumpy(0.003, 90),
-          rot: rotX(Math.atan2(-slope * len, len)),
-          at: [0, yAt(u) + hAt(u) / 2 + 0.0035, dAt(u)],
-        })
+        // snow settles in soft pillows along the top of the needles, smaller toward the tip
+        const nPillow = 1 + Math.floor(r() * 2.5)
+        for (let q = 0; q < nPillow; q++) {
+          const u = 0.3 + (q + r() * 0.6) * (0.5 / nPillow)
+          const slope = (lift - 2 * droop * u) / len
+          const hh = 0.0065 + r() * 0.003
+          rbox(m, [(0.028 + r() * 0.012) * scale * (1.1 - u * 0.5), hh, len * (0.2 + r() * 0.1)], hh * 0.48, M.snow, SNOW, {
+            seg: 4,
+            disp: lumpy(0.0022, 110),
+            rot: rotX(Math.atan2(-slope * len, len)),
+            at: [(r() - 0.5) * 0.008, yAt(u) + 0.011 * scale * (1 - 0.4 * u), dAt(u)],
+          })
+        }
       }
       m.xform(base, rotY(a), o.at)
       tips.push({ p: [o.at[0] + Math.sin(a) * (dAt(1) + 0.004), o.at[1] + yAt(1) - 0.012, o.at[2] + Math.cos(a) * (dAt(1) + 0.004)], t })
@@ -268,14 +290,16 @@ function fir(m: Mesh, o: FirOpts) {
     const s = sphere(m, 0.0115 + r() * 0.005, M.bauble, cols[ci++ % cols.length], q.p, 8)
     setKeys(m, s, m.count, () => fk(q.p[1]) + 0.02)
   }
-  const nbulb = 60
+  const nbulb = 84
   for (let i = 0; i < nbulb; i++) {
     const u = 0.03 + (i / nbulb) * 0.86
-    const yy = H * (0.07 + 0.84 * u) - 0.01
-    const rr = (Rb * Math.pow(1 - u, 0.95) + 0.024) * 0.9
-    const a = u * Math.PI * 2 * 4.5 + 0.4
-    const c: V3 = i % 9 === 4 ? [1, 0.4, 0.25] : o.decorate.bulb
-    const s = sphere(m, 0.0062, M.bulb, c, [o.at[0] + Math.sin(a) * rr, o.at[1] + yy, o.at[2] + Math.cos(a) * rr], 6)
+    const yy = H * (0.07 + 0.84 * u) - 0.004
+    const rr = (Rb * Math.pow(1 - u, 0.95) + 0.024) * 0.97
+    const a = u * Math.PI * 2 * 5 + 0.4
+    const b = o.decorate.bulb
+    const v = 0.85 + 0.3 * r()
+    const c: V3 = [b[0], b[1] * v, b[2] * v]
+    const s = sphere(m, 0.0042, M.bulb, c, [o.at[0] + Math.sin(a) * rr, o.at[1] + yy, o.at[2] + Math.cos(a) * rr], 5)
     setKeys(m, s, m.count, () => o.k1 - 0.06 + 0.06 * u)
   }
   const sf = m.count
@@ -390,10 +414,10 @@ export function cottage(grains: number): Scene {
   })
   // the panes come last and light up as they land
   for (let i = 0; i < m.count; i++) if (m.v[i * STRIDE + 9] === M.window) m.v[i * STRIDE + 10] = 0.93 + 0.02 * ((i * 0.618) % 1)
-  for (const sx of [-1, 1]) lights.push({ pos: HX([sx * W * 0.29, Hw * 0.5, front + 0.06]), col: [1, 0.55, 0.22], power: 0.024, on: 0.93 })
-  for (const sx of [-1, 1]) lights.push({ pos: HX([sx * (W / 2 + 0.06), Hw * 0.5, 0]), col: [1, 0.55, 0.22], power: 0.014, on: 0.94 })
-  lights.push({ pos: HX([0, Hw * 0.5, -front - 0.06]), col: [1, 0.55, 0.22], power: 0.012, on: 0.95 })
-  lights.push({ pos: HX([0.072, 0.15, front + 0.06]), col: [1, 0.62, 0.3], power: 0.016, on: 0.9 })
+  for (const sx of [-1, 1]) lights.push({ pos: HX([sx * W * 0.29, Hw * 0.5, front + 0.06]), col: [1, 0.55, 0.22], power: 0.036, on: 0.93 })
+  for (const sx of [-1, 1]) lights.push({ pos: HX([sx * (W / 2 + 0.06), Hw * 0.5, 0]), col: [1, 0.55, 0.22], power: 0.022, on: 0.94 })
+  lights.push({ pos: HX([0, Hw * 0.5, -front - 0.06]), col: [1, 0.55, 0.22], power: 0.018, on: 0.95 })
+  lights.push({ pos: HX([0.072, 0.15, front + 0.06]), col: [1, 0.62, 0.3], power: 0.024, on: 0.9 })
 
   // roof slabs with thick snow, a snow ridge, icicles on the front eave, a chimney
   const L = Math.hypot(D / 2, Hr)
@@ -418,7 +442,7 @@ export function cottage(grains: number): Scene {
   part(0.5, 0.58, 15, () => {
     for (const side of [0, 1]) {
       const f = m.count
-      rbox(m, [W + ov * 2 - 0.01, st, L + ov - 0.004], 0.02, M.snow, SNOW, { seg: 12, disp: lumpy(0.008, 26), rot: rotX(pitch), at: along(sc + 0.006, th + st * 0.4) })
+      rbox(m, [W + ov * 2 - 0.01, st, L + ov - 0.004], 0.02, M.snow, SNOW, { seg: 36, disp: lumpy(0.007, 15), rot: rotX(pitch), at: along(sc + 0.006, th + st * 0.4) })
       if (side) m.xform(f, rotY(Math.PI))
     }
     rbox(m, [W + ov * 2 - 0.004, 0.05, 0.056], 0.024, M.snow, SNOW, { seg: 8, disp: lumpy(0.006, 30), at: [0, Hw + Hr + th + 0.012, 0] })
@@ -475,12 +499,12 @@ export function cottage(grains: number): Scene {
     rbox(m, [0.042, 0.016, 0.042], 0.008, M.snow, SNOW, { seg: 3, at: [lp[0], lp[1] + 0.335, lp[2]] })
   }, false)
   for (let i = 0; i < m.count; i++) if (m.v[i * STRIDE + 9] === M.lamp) m.v[i * STRIDE + 10] = Math.max(m.v[i * STRIDE + 10], 0.9)
-  lights.push({ pos: [lp[0], lp[1] + 0.29, lp[2]], col: [1, 0.66, 0.34], power: 0.022, on: 0.9 })
+  lights.push({ pos: [lp[0], lp[1] + 0.29, lp[2]], col: [1, 0.66, 0.34], power: 0.03, on: 0.9 })
 
   // two plain snowy firs behind, then the decorated tree
   fir(m, { at: [-0.5, h(-0.5, -0.4) - 0.02, -0.4], height: 0.34, radius: 0.1, tiers: 8, seed: 51, snowy: 0.6, k0: 0.4, k1: 0.62 })
   fir(m, { at: [0.14, h(0.14, -0.56) - 0.02, -0.56], height: 0.3, radius: 0.09, tiers: 7, seed: 52, snowy: 0.6, k0: 0.42, k1: 0.64 })
-  fir(m, { at: [0.33, h(0.33, 0.15) - 0.02, 0.15], height: 0.74, radius: 0.215, tiers: 13, seed: 53, snowy: 0.35, k0: 0.58, k1: 0.92, decorate: { lights, bulb: [1, 0.74, 0.44] } })
+  fir(m, { at: [0.33, h(0.33, 0.15) - 0.02, 0.15], height: 0.74, radius: 0.215, tiers: 13, seed: 53, snowy: 0.35, k0: 0.58, k1: 0.92, decorate: { lights, bulb: [1, 0.5, 0.16] } })
 
   bakeAO(m)
   return { id: "cottage", mesh: m, lights, targets: sampleTargets(m, grains, 77) }
@@ -534,6 +558,19 @@ export function sampleTargets(m: Mesh, n: number, seed: number) {
     out[o + 3] = P(ia, 10) * w + P(ib, 10) * u + P(ic, 10) * v
     const mat = P(ia, 9)
     out[o + 4] = LIGHT_MATS.has(mat) ? 1 : r() < 0.06 ? 2 : 0
+    if (r() < DRIFT) {
+      // some light never lands: it stays drifting in the water above the miniature
+      const y = 0.3 + 0.34 * r()
+      const rm = Math.sqrt(RI * RI - y * y) - 0.1
+      const rr = rm * Math.sqrt(r())
+      const a = r() * Math.PI * 2
+      out[o] = rr * Math.sin(a)
+      out[o + 1] = y
+      out[o + 2] = rr * Math.cos(a)
+      out[o + 3] = 0.2 + 0.75 * r()
+      out[o + 4] = 3
+    }
   }
   return out
 }
+const DRIFT = 0.015

@@ -1,7 +1,7 @@
 import roomUrl from "../assets/room.webp?url"
 import type { BuildRequest, BuiltMesh, BuiltScene } from "./build.worker"
 import { ENV_HI, ENV_KEY_DIR, ENV_KEY_POWER, ENV_LO, ENV_SH } from "./envdata"
-import { type GL, type MeshGL, type Pending, type Program, type Target, type UVal, compile, depthTarget, finish, freeTarget, meshVAO, ready, setU, target, texture } from "./gl"
+import { type GL, type MSTarget, type MeshGL, type Pending, type Program, type Target, type UVal, compile, depthTarget, finish, freeMS, freeTarget, meshVAO, msSamples, msTarget, ready, resolveMS, setU, target, texture } from "./gl"
 import { Grains, type HR, type Interval, onFactor } from "./grains"
 import { LENS_NR, LENS_NT } from "./lens"
 import { type M4, type V3, clamp, invert, lookAt, mix, mul, perspective, rng, smoothstep } from "./math"
@@ -38,6 +38,8 @@ export interface Tier {
   flakes: number
   dprMax: number
   shadow: number
+  /** most MSAA samples to ask for */
+  msaa: number
 }
 
 export function pickTier(): Tier {
@@ -45,8 +47,8 @@ export function pickTier(): Tier {
   const small = Math.min(screen.width, screen.height) < 700
   const phone = coarse && small
   return phone
-    ? { phone, grains: 18000, flakes: 700, dprMax: 1.75, shadow: 512 }
-    : { phone, grains: 48000, flakes: 1300, dprMax: 2, shadow: 1024 }
+    ? { phone, grains: 18000, flakes: 700, dprMax: 1.75, shadow: 512, msaa: 4 }
+    : { phone, grains: 48000, flakes: 1300, dprMax: 2, shadow: 1024, msaa: 4 }
 }
 
 /** Show timings, in seconds after the hand-off from the falling mote. */
@@ -99,8 +101,8 @@ export class Engine {
     bgLift: 0.18,
     grainSize: 0.0042,
     /** total light of every grain in flight at full glow, in the scene lights' units */
-    grainPower: 1.2,
-    glow: 0.12,
+    grainPower: 2.4,
+    glow: 0.2,
     sceneLight: 1,
     focus: -0.55,
     aperture: 0.022,
@@ -122,6 +124,9 @@ export class Engine {
   private shadowT: Target
   private intT?: Target
   private extT?: Target
+  /** multisampled stand-in for intT and extT while drawing geometry; absent where the device has none */
+  private msT?: MSTarget
+  private samples = -1
   private hdrT?: Target
   private dofT?: Target
   private bloom: Target[] = []
@@ -318,6 +323,7 @@ export class Engine {
   private makeGrains() {
     const gl = this.gl
     const g = (this.grains = new Grains(this.tier.grains))
+    g.drift = this.reduce ? 0 : 1
     this.grainVAO = gl.createVertexArray()!
     gl.bindVertexArray(this.grainVAO)
     ;[g.seed, g.A, g.B, g.C].forEach((data, i) => {
@@ -411,8 +417,11 @@ export class Engine {
     this.canvas.height = H
     const gl = this.gl
     for (const t of [this.intT, this.extT, this.hdrT, this.dofT, ...this.bloom]) freeTarget(gl, t)
-    this.intT = target(gl, W, H, { depth: true })
-    this.extT = target(gl, W, H, { depth: true })
+    freeMS(gl, this.msT)
+    if (this.samples < 0) this.samples = msSamples(gl, this.tier.msaa)
+    this.msT = msTarget(gl, W, H, this.samples)
+    this.intT = target(gl, W, H, { depth: !this.msT })
+    this.extT = target(gl, W, H, { depth: !this.msT })
     this.hdrT = target(gl, W, H)
     this.dofT = target(gl, Math.ceil(W / 2), Math.ceil(H / 2))
     this.bloom = []
@@ -631,7 +640,8 @@ export class Engine {
       const st = g.path(i, t, this.lag, tmp)
       if (st === 0) continue
       let b = g.glow(i, t, st)
-      if (st === 2) b = Math.max(0, b - 0.6)
+      // light resting on a surface is already in the surface's glow; drifting light still lights its surroundings
+      if (st === 2 && g.C[i * 4 + 1] < 2.5) b = Math.max(0, b - 0.6)
       if (b <= 0.01) continue
       const a = Math.atan2(tmp[0], tmp[2])
       const bin = ((Math.floor(((a + Math.PI) / (2 * Math.PI)) * 8) % 8) + 8) % 8
@@ -683,6 +693,7 @@ export class Engine {
       uKeyCol: keyCol,
       uLightsOn: 1,
       uLag: this.lag,
+      uDrift: this.reduce ? 0 : 1,
       uPx: [2 / W, 2 / H],
       uFadeAll: 1,
       uGlow: glow,
@@ -690,6 +701,7 @@ export class Engine {
       uWeave: weave,
       uRes: [W, H],
       uBgLift: k.bgLift,
+      uFocus: this.cam.d + k.focus,
       uEnv: 0,
       uLens: 1,
       uShadow: 2,
@@ -756,7 +768,8 @@ export class Engine {
 
     // 2. inside the water: the miniature, the snow, the grains, all drawn through the lens
     const it = this.intT!
-    gl.bindFramebuffer(gl.FRAMEBUFFER, it.fb)
+    const ms = this.msT
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ms ? ms.fb : it.fb)
     gl.viewport(0, 0, W, H)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
@@ -790,11 +803,12 @@ export class Engine {
       gl.disable(gl.BLEND)
       gl.depthMask(true)
     }
+    if (ms) resolveMS(gl, ms, it)
 
     // 3. outside: the table and the room, then the turned base
     const et = this.extT!
-    gl.bindFramebuffer(gl.FRAMEBUFFER, et.fb)
-    gl.clear(gl.DEPTH_BUFFER_BIT)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ms ? ms.fb : et.fb)
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     gl.depthFunc(gl.ALWAYS)
     p = this.p.bg
     gl.useProgram(p.prog)
@@ -808,6 +822,7 @@ export class Engine {
     gl.bindVertexArray(this.base.vao)
     gl.drawElements(gl.TRIANGLES, this.base.count, gl.UNSIGNED_INT, 0)
     gl.disable(gl.DEPTH_TEST)
+    if (ms) resolveMS(gl, ms, et)
 
     // 4. the glass, composited over both
     bind(5, et.tex)

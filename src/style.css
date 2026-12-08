@@ -192,15 +192,6 @@ html:not(.js) .js-only {
   gap: 14px;
   background: linear-gradient(to top, var(--scrim), transparent);
 }
-.desc {
-  margin: 0;
-  max-width: 54ch;
-  font-size: 14px;
-  line-height: 1.45;
-  text-align: center;
-  text-wrap: balance;
-  color: var(--muted-foreground);
-}
 .controls {
   pointer-events: auto;
   display: flex;
@@ -317,18 +308,6 @@ html:not(.js) .js-only {
   }
   .shake {
     padding: 0 18px;
-  }
-}
-
-/* a phone on its side has no room for the caption beside the globe; it stays for screen readers */
-@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
-  .desc {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }
 

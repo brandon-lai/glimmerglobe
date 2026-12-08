@@ -6,6 +6,8 @@ import { clamp, mix, rng } from "./math"
 // event needs to know where grains are, and for the handful that light the
 // scene.
 export const A_BLEND = 0.8
+/** the first pour spreads out of the nozzle more slowly, so each jet draws an arm */
+export const POUR_BLEND = 1.8
 export const SETTLE = 1.3
 /** Shortest flight a path may have, so it never starts already settling. */
 export const MIN_FLIGHT = SETTLE + 0.15
@@ -43,6 +45,8 @@ export class Grains {
   C: Float32Array
   /** which target each grain heads for, as an offset into the scene's list */
   shift = 0
+  /** 1 while time runs, 0 under reduced motion (uDrift) */
+  drift = 1
   private p = new Float32Array(3)
 
   constructor(n: number, seedValue = 7) {
@@ -74,7 +78,7 @@ export class Grains {
       out[2] = A[o + 2]
       return C[o + 2] > 0.5 ? 2 : 0
     }
-    const a = sstep(A[o + 3], A[o + 3] + A_BLEND, t)
+    const a = sstep(A[o + 3], A[o + 3] + (C[o + 3] > 0.5 ? POUR_BLEND : A_BLEND), t)
     const b = sstep(B[o + 3] - SETTLE, B[o + 3], t)
     const f = a * (1 - b)
     const th = Math.atan2(B[o], B[o + 2]) - C[o] * Fw(B[o + 3] - t) + lag * f
@@ -91,6 +95,15 @@ export class Grains {
     out[0] = r * Math.sin(th) + tx
     out[1] = y
     out[2] = r * Math.cos(th) + tz
+    if (C[o + 1] > 2.5 && t > B[o + 3]) {
+      const s = t - B[o + 3]
+      const ang = Math.atan2(B[o], B[o + 2]) + this.drift * (0.05 + 0.08 * sd[o + 3]) * Fw(s)
+      const yy = B[o + 1] + this.drift * 0.06 * (1 - Math.cos(s * (0.11 + 0.12 * sd[o + 2])))
+      const rr = Math.min(Math.hypot(B[o], B[o + 2]), Math.sqrt(Math.max(RI * RI - yy * yy, 0)) - 0.04)
+      out[0] = rr * Math.sin(ang)
+      out[1] = yy
+      out[2] = rr * Math.cos(ang)
+    }
     return t < B[o + 3] ? 1 : 2
   }
 
@@ -107,6 +120,11 @@ export class Grains {
       return g * (0.8 + 0.2 * tw) * (1 + 0.6 * sstep(B[o + 3] - 0.4, B[o + 3], t))
     }
     if (t < A[o + 3]) return restGlow(C[o + 2] - 1, tw, 99)
+    if (kind > 2.5) {
+      const sl = 0.5 + 0.5 * Math.sin(t * (0.5 + 0.8 * sd[o + 2]) + sd[o + 2] * 40)
+      const rest = 0.3 + 0.5 * sl * sl
+      return rest + (1.5 - rest) * Math.exp(-(t - B[o + 3]) * 1.5)
+    }
     return restGlow(kind, tw, t - B[o + 3])
   }
 
@@ -141,12 +159,13 @@ export class Grains {
     for (let i = 0; i < this.n; i++) {
       const o = i * 4
       this.setTarget(i, T, R, fill)
-      const a = r() * TAU
-      const rr = 0.07 * Math.sqrt(r())
+      this.A[o + 3] = Math.min(p0 + pourLen * r(), this.B[o + 3] - MIN_FLIGHT)
+      // three jets from a slowly turning nozzle, so the pour arrives as arms of light rather than a spray
+      const a = (Math.floor(r() * 3) * TAU) / 3 + 1.1 * this.A[o + 3] + (r() - 0.5) * 0.5
+      const rr = 0.02 + 0.05 * Math.sqrt(r())
       this.A[o] = rr * Math.sin(a)
       this.A[o + 1] = 0.79 - 0.03 * r()
       this.A[o + 2] = rr * Math.cos(a)
-      this.A[o + 3] = Math.min(p0 + pourLen * r(), this.B[o + 3] - MIN_FLIGHT)
       this.C[o + 2] = 0
       this.C[o + 3] = 1
       this.omega(i)
@@ -184,7 +203,7 @@ export class Grains {
         // already waiting to lift from an earlier event: keep its moment
       } else if (waiting) {
         // still queued in the first pour
-      } else if (E >= B[o + 3]) {
+      } else if (E >= B[o + 3] && C[o + 1] < 2.5) {
         const kind = C[o + 1]
         A[o] = B[o]
         A[o + 1] = B[o + 1]
