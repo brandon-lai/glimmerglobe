@@ -1,0 +1,25 @@
+{
+  "name": "glimmerglobe",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5210 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 5211 --strictPort",
+    "test": "vitest run",
+    "env": "node tools/env.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/mona-sans": "5.3.1"
+  },
+  "devDependencies": {
+    "culori": "4.0.2",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
