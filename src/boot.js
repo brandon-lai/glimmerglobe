@@ -9,19 +9,35 @@
   var EL = (15 * Math.PI) / 180
   var FOV = (24 * Math.PI) / 180
 
+  // How much of the screen the header and the dock take, once they are laid out.
+  function band(H) {
+    var d = document.querySelector(".dock"), h = document.querySelector(".top")
+    if (!d || !h) return null
+    var top = H
+    for (var c = d.firstElementChild; c; c = c.nextElementSibling) {
+      var r = c.getBoundingClientRect()
+      if (r.height > 2) top = Math.min(top, r.top)
+    }
+    var hb = h.getBoundingClientRect().bottom
+    if (top >= H || hb <= 0) return null
+    return [hb + 12, H - top + 12]
+  }
+
   // Camera that keeps the globe and base inside the space the controls leave.
   function frame(W, H) {
     var t = Math.tan(FOV / 2)
     var aspect = W / H
     var portrait = aspect < 0.9
-    var uiTop = portrait ? Math.min(150, H * 0.17) : Math.min(76, H * 0.09)
-    var uiBot = portrait ? Math.min(150, H * 0.17) : Math.min(108, H * 0.12)
+    var b = band(H)
+    var uiTop = b ? b[0] : portrait ? Math.min(80, H * 0.1) : Math.min(60, H * 0.08)
+    var uiBot = b ? b[1] : portrait ? Math.min(140, H * 0.17) : Math.min(160, H * 0.18)
     var usable = (H - uiTop - uiBot) / H
-    var objH = 2.56
-    var objW = 2.36
+    // the globe's top to the front of the base's foot, as the tilted camera sees it
+    var objH = 2.72
+    var objW = 2.1
     var d = Math.max(objH / (2 * t * usable * 0.94), objW / (2 * t * aspect * (portrait ? 0.94 : 0.8)))
     var shiftNdc = (uiBot - uiTop) / H
-    var cy = -0.2 - shiftNdc * d * t
+    var cy = -0.3 - shiftNdc * d * t
     var target = [0, cy, 0]
     var eye = [0, cy + d * Math.sin(EL), d * Math.cos(EL)]
     return { eye: eye, target: target, fov: FOV, d: d, portrait: portrait }

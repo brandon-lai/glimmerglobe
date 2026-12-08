@@ -296,6 +296,10 @@ void main() {
   vec3 R = reflect(-V, N);
   vec3 envSpec = envL(R, rough * 7.0) * ao;
   if (m == 0) {
+    // a heap of snow carries the light that lands on its top round to the sides seen through the glass
+    float side = smoothstep(-0.52, -0.62, vL.y);
+    vec3 top = shIrr(vec3(0.0, 1.0, 0.0)) + uKeyCol * max(normalize(uKeyDir).y, 0.0) / PI * 0.6;
+    diff = mix(diff, max(diff, top * 0.9), side * 0.7);
     // snow scatters cool in its own shade
     float lit = clamp(dot(diff, vec3(0.3, 0.5, 0.2)) * 1.4, 0.0, 1.0);
     alb *= mix(vec3(0.9, 0.94, 1.0), vec3(1.0), lit);
@@ -304,6 +308,12 @@ void main() {
   if (glintOn > 0.0) {
     float g = pow(max(dot(reflect(-V, fn), normalize(uKeyDir)), 0.0), 90.0);
     col += glintOn * (g * 1.6 * sh * uKeyCol + glint * 0.35);
+  }
+  if (m == 0) {
+    // glitter in the snow: a few facets catch the room as the globe turns
+    vec3 Vl = transpose(uRot) * V;
+    float tw = step(0.994, hash13(cell * 1.31 + floor(Vl * 9.0) * 17.0));
+    col += tw * (shIrr(vec3(0.0, 1.0, 0.0)) * 2.5 + uKeyCol * 0.4) * (0.4 + 0.6 * nv);
   }
   col += emit;
   // freshly landed light is grainy and follows the surface, so the form still reads under it
@@ -447,6 +457,7 @@ layout(location = 1) in vec4 aG;   // sway phase, size, tumble rate, -
 out vec2 vQ;
 out vec3 vColF;
 out float vA;
+out vec4 vShape;   // rotation (cos, sin), how far the chip is turned edge-on, sharpness
 void main() {
   vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
   float t = uTime;
@@ -483,6 +494,8 @@ void main() {
   float px = uSize * aG.y;
   float rpx = max(px, uFlakeDof.y * abs(c.w - uFlakeDof.x) / c.w);
   vA *= px * px / (rpx * rpx);
+  float spin = aG.x * 6.2832 + t * aG.z * 0.45;
+  vShape = vec4(cos(spin), sin(spin), 0.28 + 0.72 * abs(cos(t * aG.z * 0.8 + aG.x * 7.0)), px / rpx);
   c.xy += q * rpx * uPx * c.w;
   gl_Position = c;
   vQ = q;
@@ -493,11 +506,18 @@ export const FLAKE_FS = /* glsl */ `
 in vec2 vQ;
 in vec3 vColF;
 in float vA;
+in vec4 vShape;
 out vec4 o;
 void main() {
-  float d = dot(vQ, vQ);
+  // in focus, a flake is a flat, ragged chip turning in the water; out of focus, a soft disc
+  vec2 q = mat2(vShape.x, -vShape.y, vShape.y, vShape.x) * vQ;
+  float k = smoothstep(0.35, 0.9, vShape.w);
+  q.y /= mix(1.0, vShape.z, k);
+  float an = atan(q.y, q.x);
+  float rag = 1.0 + k * (0.16 * sin(an * 3.0 + vShape.x * 5.0) + 0.1 * sin(an * 5.0 - vShape.y * 7.0));
+  float d = dot(q, q) * rag * rag;
   if (d > 1.0) discard;
-  float a = smoothstep(1.0, 0.25, d) * vA * 0.9;
+  float a = mix(smoothstep(1.0, 0.25, d), smoothstep(1.0, 0.7, d), k) * vA * 0.9 * mix(1.0, 0.75 + 0.25 * vShape.z, k);
   o = vec4(vColF * a, a);
 }
 `
@@ -795,6 +815,10 @@ void main() {
   vec4 b = uInvVP * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
   vec3 ro = uEye;
   vec3 rd = normalize(b.xyz / b.w - ro);
+  // how far the ray passes from the centre, in pixels near the silhouette, for a clean edge
+  vec3 oc0 = ro - uC;
+  float dp = length(oc0 - dot(oc0, rd) * rd);
+  float cover = clamp((R_OUT - dp) / max(fwidth(dp), 1e-5), 0.0, 1.0);
   vec2 h1 = sph(ro, rd, R_OUT);
   if (h1.x < 0.0 || h1.x > ext.a) { o = ext; return; }
   vec3 P1 = ro + rd * h1.x;
@@ -882,7 +906,15 @@ void main() {
   vec3 Hh = normalize(Ld - rd);
   float g1 = pow(max(dot(n1, Hh), 0.0), 900.0) * 40.0;
   col += uKeyCol * g1 * uRoom;
-  vec3 shownCol = mix(ext.rgb, col, shown);
+  // where the glass turns away it mirrors more of the room, then gathers it into one thin bright line
+  float edge = 1.0 - c1;
+  col = mix(col, refl, smoothstep(0.78, 0.95, edge) * 0.5);
+  float line = smoothstep(0.86, 0.96, edge) * (1.0 - smoothstep(0.99, 0.9995, edge));
+  // thick glass pipes the room's light round the shell and lets it out where the wall is seen edge-on
+  vec3 pipe = (shIrr(n1) + shIrr(-n1) + shIrr(vec3(0.0, 1.0, 0.0))) * 0.7;
+  vec3 rimSrc = max(envL(n1, 3.0) * 1.6, pipe) + uKeyCol * pow(max(dot(n1, Ld) * 0.5 + 0.5, 0.0), 3.0) * 0.5 + uGlow * 0.6;
+  col += rimSrc * line;
+  vec3 shownCol = mix(ext.rgb, col, shown * cover);
   shownCol += vec3(1.0, 0.72, 0.38) * thread * 5.0;
   float dist = inner.a > 0.5 && shown > 0.5 ? length(P1 - uEye) + 0.6 : length(P1 - uEye);
   o = vec4(shownCol, dist);

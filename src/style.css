@@ -320,6 +320,18 @@ html:not(.js) .js-only {
   }
 }
 
+/* a phone on its side has no room for the caption beside the globe; it stays for screen readers */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  .desc {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 /* ---------- not found ---------- */
 .lost {
   overflow: auto;
