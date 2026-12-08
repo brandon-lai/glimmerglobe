@@ -353,16 +353,21 @@ export function cottage(grains: number): Scene {
       windowUnit(m, 0.084, 0.1)
       m.xform(f, (v) => v, [sx * W * 0.29, Hw * 0.52, front])
     }
-    for (const sz of [-1, 1]) {
-      const f = m.count
+    // both gable ends get a pair of windows and a round window under the peak; the back gets a pair too
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const f = m.count
+        windowUnit(m, 0.07, 0.09)
+        m.xform(f, rotY((sx * Math.PI) / 2), [sx * (W / 2 + 0.002), Hw * 0.52, sz * D * 0.2])
+      }
+      const g = m.count
+      lathe(m, [[0, 0.003], [0.03, 0.003], [0.03, -0.003]], 24, M.window, [1, 0.6, 0.28])
+      lathe(m, [[0.03, 0.009], [0.041, 0.009], [0.043, 0.0], [0.041, -0.009], [0.03, -0.009]], 24, M.trim, TRIM)
+      m.xform(g, (v) => rotY(Math.PI / 2)(rotX(Math.PI / 2)(v)), [sx * (W / 2 + 0.004), Hw + 0.07, 0])
+      const b = m.count
       windowUnit(m, 0.07, 0.09)
-      m.xform(f, rotY(Math.PI / 2), [W / 2 + 0.002, Hw * 0.52, sz * D * 0.2])
+      m.xform(b, rotY(Math.PI), [sx * W * 0.27, Hw * 0.52, -front])
     }
-    // round gable window
-    const g = m.count
-    lathe(m, [[0, 0.003], [0.03, 0.003], [0.03, -0.003]], 24, M.window, [1, 0.6, 0.28])
-    lathe(m, [[0.03, 0.009], [0.041, 0.009], [0.043, 0.0], [0.041, -0.009], [0.03, -0.009]], 24, M.trim, TRIM)
-    m.xform(g, rotX(Math.PI / 2), [0, Hw + 0.065, front + 0.004])
     // door, its frame, knob, step, wreath and lamp
     rbox(m, [0.078, 0.148, 0.012], 0.003, M.door, [0.035, 0.11, 0.075], { at: [0, 0.034 + 0.074, front + 0.002] })
     for (let i = 0; i < 2; i++) rbox(m, [0.05, 0.05, 0.004], 0.002, M.door, [0.03, 0.095, 0.065], { at: [0, 0.07 + i * 0.065, front + 0.009] })
@@ -386,7 +391,8 @@ export function cottage(grains: number): Scene {
   // the panes come last and light up as they land
   for (let i = 0; i < m.count; i++) if (m.v[i * STRIDE + 9] === M.window) m.v[i * STRIDE + 10] = 0.93 + 0.02 * ((i * 0.618) % 1)
   for (const sx of [-1, 1]) lights.push({ pos: HX([sx * W * 0.29, Hw * 0.5, front + 0.06]), col: [1, 0.55, 0.22], power: 0.024, on: 0.93 })
-  lights.push({ pos: HX([W / 2 + 0.06, Hw * 0.5, 0]), col: [1, 0.55, 0.22], power: 0.016, on: 0.94 })
+  for (const sx of [-1, 1]) lights.push({ pos: HX([sx * (W / 2 + 0.06), Hw * 0.5, 0]), col: [1, 0.55, 0.22], power: 0.014, on: 0.94 })
+  lights.push({ pos: HX([0, Hw * 0.5, -front - 0.06]), col: [1, 0.55, 0.22], power: 0.012, on: 0.95 })
   lights.push({ pos: HX([0.072, 0.15, front + 0.06]), col: [1, 0.62, 0.3], power: 0.016, on: 0.9 })
 
   // roof slabs with thick snow, a snow ridge, icicles on the front eave, a chimney

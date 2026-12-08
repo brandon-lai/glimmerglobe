@@ -45,8 +45,8 @@ export function pickTier(): Tier {
   const small = Math.min(screen.width, screen.height) < 700
   const phone = coarse && small
   return phone
-    ? { phone, grains: 18000, flakes: 1400, dprMax: 1.75, shadow: 512 }
-    : { phone, grains: 48000, flakes: 3200, dprMax: 2, shadow: 1024 }
+    ? { phone, grains: 18000, flakes: 700, dprMax: 1.75, shadow: 512 }
+    : { phone, grains: 48000, flakes: 1300, dprMax: 2, shadow: 1024 }
 }
 
 /** Show timings, in seconds after the hand-off from the falling mote. */
@@ -103,9 +103,9 @@ export class Engine {
     glow: 0.12,
     sceneLight: 1,
     focus: -0.55,
-    aperture: 0.014,
+    aperture: 0.022,
     maxR: 9,
-    flakeSize: 0.0055,
+    flakeSize: 0.009,
   }
 
   private worker: Worker
@@ -354,7 +354,8 @@ export class Engine {
       F[i * 8 + 2] = -0.52 + 1.32 * r()
       F[i * 8 + 3] = 0.016 + 0.026 * r()
       F[i * 8 + 4] = r() * 6.2832
-      F[i * 8 + 5] = 0.55 + 0.9 * r() * r()
+      F[i * 8 + 5] = 0.5 + 1.6 * r() * r() * r()
+      F[i * 8 + 6] = 0.5 + 1.8 * r()
     }
     this.flakeVAO = gl.createVertexArray()!
     gl.bindVertexArray(this.flakeVAO)
@@ -775,7 +776,7 @@ export class Engine {
         gl.useProgram(p.prog)
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
         setU(gl, p, U)
-        setU(gl, p, { uSize: k.flakeSize * pxPerUnit, uAmount: flakes, uKick: this.kicks, uSwirl0: this.swirl0 })
+        setU(gl, p, { uSize: k.flakeSize * pxPerUnit, uAmount: flakes, uKick: this.kicks, uSwirl0: this.swirl0, uFlakeDof: [this.cam.d + k.focus, k.aperture * H] })
         gl.bindVertexArray(this.flakeVAO)
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.tier.flakes)
       }

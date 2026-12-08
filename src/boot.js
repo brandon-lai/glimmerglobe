@@ -6,7 +6,7 @@
   document.documentElement.classList.add("js")
   var T0 = performance.now()
   var reduce = !!(w.matchMedia && w.matchMedia("(prefers-reduced-motion: reduce)").matches)
-  var EL = (11 * Math.PI) / 180
+  var EL = (15 * Math.PI) / 180
   var FOV = (24 * Math.PI) / 180
 
   // Camera that keeps the globe and base inside the space the controls leave.

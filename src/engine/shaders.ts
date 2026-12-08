@@ -116,7 +116,7 @@ vec2 reveal(vec3 L, float key) {
     float dt = iv.z + liftDelay(L);
     float on = step(rt + n * 0.3, uTime) * step(uTime, dt + n * 0.2);
     vis = max(vis, on);
-    glow = max(glow, on * (exp(-max(uTime - rt, 0.0) * 1.5) + 0.8 * smoothstep(dt - 0.45, dt, uTime)));
+    glow = max(glow, on * (exp(-max(uTime - rt, 0.0) * 2.2) + 0.8 * smoothstep(dt - 0.45, dt, uTime)));
   }
   return vec2(vis, glow);
 }
@@ -159,6 +159,7 @@ uniform vec3 uEye;
 uniform highp sampler2DShadow uShadow;
 uniform mat4 uSVP;
 uniform float uLightsOn;
+uniform mat3 uRot;
 in vec3 vW;
 in vec3 vN;
 in vec3 vCol;
@@ -178,20 +179,32 @@ float shadowAt(vec3 P, vec3 N) {
   return r * 0.25;
 }
 
+// lumps, crust and grain of settled snow, as height in local units
+float snowH(vec3 p) {
+  return vnoise3(p * 13.0) * 0.006 + vnoise3(p * 47.0) * 0.0017 + vnoise3(p * 160.0) * 0.00045;
+}
+
 void main() {
   vec2 rv = reveal(vL, vKey);
   if (rv.x < 0.5) discard;
   vec3 N = normalize(vN);
   if (!gl_FrontFacing) N = -N;
+  if (vMat == 0) {
+    const float e = 0.0012;
+    float h0 = snowH(vL);
+    vec3 g = vec3(snowH(vL + vec3(e, 0.0, 0.0)), snowH(vL + vec3(0.0, e, 0.0)), snowH(vL + vec3(0.0, 0.0, e))) - h0;
+    g = uRot * (g / e);
+    N = normalize(N - (g - N * dot(g, N)));
+  }
   vec3 V = normalize(uEye - vW);
   vec3 alb = vCol;
   float rough = 0.85, f0 = 0.03, metal = 0.0, sparkle = 0.0;
   vec3 emit = vec3(0.0);
   int m = vMat;
   if (m == 0) {
-    alb *= 0.9 + 0.1 * vnoise3(vL * 70.0);
+    alb *= 0.86 + 0.14 * vnoise3(vL * 70.0);
     sparkle = 1.0;
-    rough = 0.55;
+    rough = 0.6;
   } else if (m == 1) {
     float f = fract(vL.y / 0.0185);
     float grain = vnoise3(vL * vec3(9.0, 120.0, 9.0));
@@ -209,7 +222,7 @@ void main() {
     rough = 0.45; f0 = 0.04;
   } else if (m == 5) {
     float fl = 0.85 + 0.15 * vnoise3(vL * 30.0 + uTime * 0.3);
-    emit = vec3(1.0, 0.56, 0.24) * 2.6 * fl * uLightsOn;
+    emit = vec3(1.0, 0.5, 0.17) * 1.5 * fl * uLightsOn;
     alb *= 0.2;
   } else if (m == 6) {
     alb *= 0.6 + 0.8 * vnoise3(vL * 210.0);
@@ -219,7 +232,7 @@ void main() {
   } else if (m == 8) {
     rough = 0.12; f0 = 0.5; metal = 0.65;
   } else if (m == 9) {
-    emit = vCol * 5.0 * uLightsOn;
+    emit = vCol * 3.6 * uLightsOn;
   } else if (m == 10) {
     emit = vCol * 3.2 * uLightsOn;
     metal = 1.0; rough = 0.3; f0 = 0.8;
@@ -240,7 +253,13 @@ void main() {
 
   // light
   float ao = vAO;
-  vec3 diff = shIrr(N) * ao;
+  // settled snow darkens a little where it runs under the glass, and scatters light round to its shaded side
+  if (m == 0) ao *= mix(0.8, 1.0, smoothstep(0.8, 0.55, length(vL.xz)));
+  vec3 diff = (m == 0 ? mix(shIrr(N), shIrr(vec3(0.0, 1.0, 0.0)), 0.4) : shIrr(N)) * ao;
+  vec3 cell = floor(vL * 420.0);
+  float glintOn = sparkle * step(0.9, hash13(cell));
+  vec3 fn = normalize(vec3(hash13(cell + 1.7), hash13(cell + 3.1), hash13(cell + 5.3)) * 2.0 - 1.0 + N * 1.2);
+  vec3 glint = vec3(0.0);
   vec3 spec = vec3(0.0);
   vec3 F0 = mix(vec3(f0), alb, metal);
   float a2 = max(rough * rough, 0.004);
@@ -270,21 +289,26 @@ void main() {
     float nh = max(dot(N, H), 0.0);
     float D = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
     spec += E * D * 0.25 * max(nl, 0.0);
+    glint += E * pow(max(dot(reflect(-V, fn), Ld), 0.0), 90.0);
   }
   float nv = max(dot(N, V), 0.0);
   vec3 F = F0 + (1.0 - F0) * pow(1.0 - nv, 5.0);
   vec3 R = reflect(-V, N);
   vec3 envSpec = envL(R, rough * 7.0) * ao;
+  if (m == 0) {
+    // snow scatters cool in its own shade
+    float lit = clamp(dot(diff, vec3(0.3, 0.5, 0.2)) * 1.4, 0.0, 1.0);
+    alb *= mix(vec3(0.9, 0.94, 1.0), vec3(1.0), lit);
+  }
   vec3 col = alb * diff * (1.0 - metal) + (spec + envSpec) * F;
-  if (sparkle > 0.0) {
-    vec3 cell = floor(vL * 420.0);
-    float h = hash13(cell);
-    vec3 fn = normalize(vec3(hash13(cell + 1.7), hash13(cell + 3.1), hash13(cell + 5.3)) * 2.0 - 1.0);
-    float g = pow(max(dot(reflect(-V, fn), normalize(uKeyDir + vec3(0.0, 0.2, 0.0))), 0.0), 60.0);
-    col += step(0.93, h) * g * 3.0 * sh * uRoom;
+  if (glintOn > 0.0) {
+    float g = pow(max(dot(reflect(-V, fn), normalize(uKeyDir)), 0.0), 90.0);
+    col += glintOn * (g * 1.6 * sh * uKeyCol + glint * 0.35);
   }
   col += emit;
-  col += vec3(1.0, 0.68, 0.34) * rv.y * 0.9;
+  // freshly landed light is grainy and follows the surface, so the form still reads under it
+  float gr = hash13(floor(vL * 900.0));
+  col += vec3(1.0, 0.6, 0.26) * rv.y * (0.2 + 0.8 * gr * gr) * (0.3 + 0.7 * nv) * 0.75;
   o = vec4(col, 1.0);
 }
 `
@@ -417,8 +441,9 @@ uniform float uSize;
 uniform float uAmount;
 uniform vec4 uKick[4];   // event time, strength
 uniform float uSwirl0;   // swirl left behind by kicks that have been retired
+uniform vec2 uFlakeDof;  // focus distance, aperture in pixels
 layout(location = 0) in vec4 aF;   // x z y0 speed
-layout(location = 1) in vec4 aG;   // sway phase, size, -, -
+layout(location = 1) in vec4 aG;   // sway phase, size, tumble rate, -
 out vec2 vQ;
 out vec3 vColF;
 out float vA;
@@ -451,9 +476,14 @@ void main() {
     vec3 dl = uLights[i * 2].xyz - P;
     light += uLights[i * 2 + 1].rgb / (dot(dl, dl) + 0.002) * 0.7;
   }
-  vColF = light * 0.85;
+  // flat chips tumble, so each one catches the light and loses it again
+  float tumble = abs(sin(t * aG.z + aG.x * 5.0));
+  vColF = light * (0.35 + 0.75 * tumble * tumble);
   vec4 c = uVP * vec4(lensMap(P), 1.0);
-  c.xy += q * uSize * aG.y * uPx * c.w;
+  float px = uSize * aG.y;
+  float rpx = max(px, uFlakeDof.y * abs(c.w - uFlakeDof.x) / c.w);
+  vA *= px * px / (rpx * rpx);
+  c.xy += q * rpx * uPx * c.w;
   gl_Position = c;
   vQ = q;
 }
@@ -612,12 +642,15 @@ void main() {
   vec3 rd = normalize(b.xyz / b.w - ro);
   float t = rd.y < 0.0 ? (TABLE_Y + uC.y - ro.y) / rd.y : -1.0;
   vec3 p = ro + rd * t;
-  if (t > 0.0 && p.z - uC.z > TABLE_BACK) {
-    o = vec4(shadeTable(p, -rd), t);
+  vec3 room = bicubic(uBg, equirect(normalize(rd + vec3(0.0, uBgLift, 0.0)))) * uRoom;
+  // the far edge of the table is well behind the focus, so it melts into the room
+  float e = t > 0.0 ? smoothstep(TABLE_BACK - 0.9, TABLE_BACK + 0.7, p.z - uC.z) : 0.0;
+  if (e > 0.0) {
+    o = vec4(mix(room, shadeTable(p, -rd), e), t);
     vec4 cp = uVP * vec4(p, 1.0);
     gl_FragDepth = clamp(cp.z / cp.w * 0.5 + 0.5, 0.0, 1.0);
   } else {
-    o = vec4(bicubic(uBg, equirect(normalize(rd + vec3(0.0, uBgLift, 0.0)))) * uRoom, 1e4);
+    o = vec4(room, 1e4);
     gl_FragDepth = 1.0;
   }
 }
@@ -740,9 +773,11 @@ vec2 sph(vec3 ro, vec3 rd, float r) {
 }
 // what a ray sees once it has left the globe: the room, or the table
 vec3 outside(vec3 p, vec3 d, float lod) {
+  vec3 env = envL(d, lod);
   float t = d.y < 0.0 ? (TABLE_Y + uC.y - p.y) / d.y : -1.0;
   vec3 q = p + d * t;
-  if (t > 0.0 && q.z - uC.z > TABLE_BACK) {
+  float e = t > 0.0 ? smoothstep(TABLE_BACK - 0.9, TABLE_BACK + 0.7, q.z - uC.z) : 0.0;
+  if (e > 0.0) {
     float rq = length(q.xz - uC.xz);
     vec2 g = q.xz * vec2(1.0, 7.0);
     float grain = vnoise2(g * 2.5) * 0.6 + 0.2;
@@ -750,9 +785,9 @@ vec3 outside(vec3 p, vec3 d, float lod) {
     vec3 lit = alb * (shIrr(vec3(0.0, 1.0, 0.0)) * mix(0.25, 1.0, smoothstep(0.96, 1.5, rq)) + uGlow * 0.6);
     // the base hides the table under the globe
     if (rq < 1.0) lit = vec3(0.05, 0.028, 0.016) * (shIrr(normalize(vec3(q.x - uC.x, 0.4, q.z - uC.z))) + uGlow);
-    return lit;
+    return mix(env, lit, e);
   }
-  return envL(d, lod);
+  return env;
 }
 
 void main() {
@@ -802,7 +837,7 @@ void main() {
     // light that passes straight through the water and out of the back
     vec3 behind;
     if (dot(t2, t2) < 0.5) {
-      behind = outside(P2, reflect(t1, n2), 1.0) * 0.8;
+      behind = outside(P2, reflect(t1, n2), 2.5) * 0.8;
     } else {
       vec2 h3 = sph(P2, t2, R_IN);
       vec3 P3 = P2 + t2 * max(h3.y, 0.0);
@@ -814,7 +849,7 @@ void main() {
         float cw = abs(t2.y);
         float Fw = cw < 0.66 ? 1.0 : fresnel(cw, 0.02);
         dir = reflect(t2, vec3(0.0, -1.0, 0.0));
-        behind = (outside(Pw, vec3(dir.x, -abs(dir.y), dir.z), 2.0) * 0.5 + uGlow * 0.25) * Fw + outside(Pw, t2, 1.0) * (1.0 - Fw);
+        behind = (outside(Pw, vec3(dir.x, -abs(dir.y), dir.z), 3.0) * 0.5 + uGlow * 0.25) * Fw + outside(Pw, t2, 3.0) * (1.0 - Fw);
       } else {
         vec3 n3 = (P3 - uC) / R_IN;
         vec3 t3 = refract(dir, -n3, water ? N_WATER / N_GLASS : 1.0 / N_GLASS);
@@ -823,7 +858,8 @@ void main() {
         vec3 P4 = P3 + t3 * max(h4.y, 0.0);
         vec3 t4 = refract(t3, -(P4 - uC) / R_OUT, N_GLASS);
         if (dot(t4, t4) < 0.5) t4 = t3;
-        behind = outside(P4, t4, 1.5) * tint;
+        // the camera focuses on the miniature, so the room behind the lens is soft
+        behind = outside(P4, t4, 3.6) * tint;
         if (P3.y - uC.y < COLLAR_Y + 0.02) behind = vec3(0.03, 0.02, 0.012) + uGlow * 0.15;
       }
     }
