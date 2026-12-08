@@ -1,16 +1,16 @@
 import { GROUND_Y, RI } from "./globe"
-import { type V3, clamp, rng, v3 } from "./math"
+import { type V3, clamp, mix, rng, smoothstep, v3 } from "./math"
 
-const { norm, cross } = v3
-import { Mesh, STRIDE, bakeAO, lathe, rbox, rotX, rotY, smoothNormals, sphere } from "./mesh"
+const { norm, cross, sub } = v3
+import { Mesh, STRIDE, bakeAO, compose, lathe, rbox, rotX, rotY, rotZ, smoothNormals, sphere } from "./mesh"
 
 /** Material ids shared with the interior shader. */
 export const M = {
   snow: 0, siding: 1, roof: 2, brick: 3, trim: 4, window: 5, needles: 6, wood: 7,
-  bauble: 8, bulb: 9, star: 10, door: 11, iron: 12, rock: 13, ice: 14, lamp: 15, paint: 16,
+  bauble: 8, bulb: 9, star: 10, door: 11, iron: 12, rock: 13, ice: 14, lamp: 15, paint: 16, flame: 17,
 } as const
 
-export type SceneId = "cottage" | "lighthouse" | "grove"
+export type SceneId = "cottage" | "village" | "grove"
 
 export interface SceneLight {
   pos: V3
@@ -18,6 +18,8 @@ export interface SceneLight {
   power: number
   /** build key at which it switches on */
   on: number
+  /** how far a candle's light dips as it flickers, 0 to 1 */
+  flicker?: number
 }
 
 export interface Scene {
@@ -45,6 +47,15 @@ const fbm = (x: number, y: number) => vnoise(x, y) * 0.55 + vnoise(x * 2.1 + 5.2
 const lumpy = (amp: number, f = 38) => (p: V3, n: V3) => (n[1] > -0.2 ? amp * (fbm(p[0] * f + p[1] * 7, p[2] * f) - 0.5) : 0)
 
 const SNOW: V3 = [0.9, 0.93, 0.97]
+/** A clump of snow on a bough: domed on top and tapering to its ends, so it never reads as a brick. */
+const pillow = (w: number, l: number, hh: number) => {
+  const lp = lumpy(0.0022, 110)
+  return (p: V3, n: V3) => {
+    const ex = Math.min(1, Math.abs(p[0]) / (w / 2)), ez = Math.min(1, Math.abs(p[2]) / (l / 2))
+    const dome = n[1] > 0 ? hh * 0.6 * (1 - ex * ex) * (1 - ez * ez) * n[1] : 0
+    return lp(p, n) + dome - hh * 0.4 * Math.max(ex, ez) ** 4
+  }
+}
 type Height = (x: number, z: number) => number
 
 function setKeys(m: Mesh, from: number, to: number, f: (p: V3, mat: number) => number) {
@@ -192,7 +203,18 @@ interface FirOpts {
   k0: number
   k1: number
   snowy: number
-  decorate?: { lights: SceneLight[]; bulb: V3 }
+  /** needles per twig, relative; background trees get fewer */
+  density?: number
+  decorate?: {
+    lights: SceneLight[]
+    bulb: V3
+    /** candles and apples instead of a spiral of bulbs and glass baubles */
+    candles?: boolean
+    nbulb?: number
+    /** scales every light the tree gives */
+    power?: number
+    star?: V3
+  }
 }
 
 /**
@@ -211,7 +233,7 @@ function fir(m: Mesh, o: FirOpts) {
     core.push([0.004 + Rb * 0.45 * Math.pow(t, 1.05), H * (0.95 - 0.87 * t)])
   }
   lathe(m, core, 28, M.needles, [0.018, 0.05, 0.03], { at: o.at })
-  const tips: { p: V3; t: number }[] = []
+  const tips: { p: V3; t: number; c: V3 }[] = []
   for (let k = 0; k < o.tiers; k++) {
     const t = k / (o.tiers - 1)
     const y = H * (0.07 + 0.84 * t)
@@ -227,7 +249,7 @@ function fir(m: Mesh, o: FirOpts) {
       const dAt = (u: number) => 0.01 + u * len
       const base = m.count
       // bottle-brush: fine needles all round a drooping twig, longest near the trunk and swept toward the tip
-      const nn = Math.round(18 + 100 * (len / 0.22))
+      const nn = Math.round((18 + 100 * (len / 0.22)) * (o.density ?? 1))
       for (let j = 0; j < nn; j++) {
         const u = 0.02 + 0.98 * r()
         const ty = lift - 2 * droop * u
@@ -261,16 +283,21 @@ function fir(m: Mesh, o: FirOpts) {
           const u = 0.3 + (q + r() * 0.6) * (0.5 / nPillow)
           const slope = (lift - 2 * droop * u) / len
           const hh = 0.0065 + r() * 0.003
-          rbox(m, [(0.028 + r() * 0.012) * scale * (1.1 - u * 0.5), hh, len * (0.2 + r() * 0.1)], hh * 0.48, M.snow, SNOW, {
+          const pw = (0.028 + r() * 0.012) * scale * (1.1 - u * 0.5), pl = len * (0.2 + r() * 0.1)
+          rbox(m, [pw, hh, pl], hh * 0.48, M.snow, SNOW, {
             seg: 4,
-            disp: lumpy(0.0022, 110),
+            disp: pillow(pw, pl, hh),
             rot: rotX(Math.atan2(-slope * len, len)),
             at: [(r() - 0.5) * 0.008, yAt(u) + 0.011 * scale * (1 - 0.4 * u), dAt(u)],
           })
         }
       }
       m.xform(base, rotY(a), o.at)
-      tips.push({ p: [o.at[0] + Math.sin(a) * (dAt(1) + 0.004), o.at[1] + yAt(1) - 0.012, o.at[2] + Math.cos(a) * (dAt(1) + 0.004)], t })
+      tips.push({
+        p: [o.at[0] + Math.sin(a) * (dAt(1) + 0.004), o.at[1] + yAt(1) - 0.012, o.at[2] + Math.cos(a) * (dAt(1) + 0.004)],
+        t,
+        c: [o.at[0] + Math.sin(a) * dAt(0.8), o.at[1] + yAt(0.8) + 0.006 * scale, o.at[2] + Math.cos(a) * dAt(0.8)],
+      })
     }
   }
   const span = o.k1 - o.k0
@@ -282,25 +309,51 @@ function fir(m: Mesh, o: FirOpts) {
     return o.k0 + 0.03 + (span - 0.12) * f + j
   })
   if (!o.decorate) return
+  const dec = o.decorate
+  const pw = dec.power ?? 1
   const fk = (y: number) => o.k0 + 0.08 + (span - 0.12) * ((y - o.at[1]) / H)
-  const cols: V3[] = [[0.6, 0.03, 0.04], [0.82, 0.55, 0.2], [0.6, 0.03, 0.04], [0.72, 0.74, 0.78], [0.05, 0.22, 0.5]]
+  const cols: V3[] = dec.candles ? APPLES : [[0.6, 0.03, 0.04], [0.82, 0.55, 0.2], [0.6, 0.03, 0.04], [0.72, 0.74, 0.78], [0.05, 0.22, 0.5]]
   let ci = 0
   for (const q of tips) {
     if (q.t > 0.86 || r() > 0.3) continue
-    const s = sphere(m, 0.0115 + r() * 0.005, M.bauble, cols[ci++ % cols.length], q.p, 8)
+    const s = sphere(m, 0.0115 + r() * 0.005, dec.candles ? M.paint : M.bauble, cols[ci++ % cols.length], q.p, 8)
     setKeys(m, s, m.count, () => fk(q.p[1]) + 0.02)
   }
-  const nbulb = 84
-  for (let i = 0; i < nbulb; i++) {
-    const u = 0.03 + (i / nbulb) * 0.86
-    const yy = H * (0.07 + 0.84 * u) - 0.004
-    const rr = (Rb * Math.pow(1 - u, 0.95) + 0.024) * 0.97
-    const a = u * Math.PI * 2 * 5 + 0.4
-    const b = o.decorate.bulb
-    const v = 0.85 + 0.3 * r()
-    const c: V3 = [b[0], b[1] * v, b[2] * v]
-    const s = sphere(m, 0.0042, M.bulb, c, [o.at[0] + Math.sin(a) * rr, o.at[1] + yy, o.at[2] + Math.cos(a) * rr], 5)
-    setKeys(m, s, m.count, () => o.k1 - 0.06 + 0.06 * u)
+  if (dec.candles) {
+    // a candle clipped upright on the top of many branches; the flames light last, bottom to top
+    for (const q of tips) {
+      if (q.t > 0.9 || r() > 0.5) continue
+      const c = candle(m, q.c, 0.011 + r() * 0.005)
+      setKeys(m, c.from, c.flame, () => fk(q.c[1]) + 0.03)
+      setKeys(m, c.flame, m.count, () => 0.9 + 0.06 * q.t)
+    }
+    for (let k = 0; k < 6; k++) {
+      const f = 0.12 + k * 0.13
+      const a = 0.6 + k * 2.4
+      const rr = (Rb * Math.pow(1 - f, 0.95) + 0.024) * 1.08
+      dec.lights.push({
+        pos: [o.at[0] + Math.sin(a) * rr, o.at[1] + H * f, o.at[2] + Math.cos(a) * rr],
+        col: [1, 0.66, 0.32],
+        power: 0.032 * (1.2 - f * 0.6) * pw,
+        on: 0.9 + 0.06 * f,
+        flicker: 0.16,
+      })
+    }
+  } else {
+    const nbulb = dec.nbulb ?? 84
+    for (let i = 0; i < nbulb; i++) {
+      const u = 0.03 + (i / nbulb) * 0.86
+      const yy = H * (0.07 + 0.84 * u) - 0.004
+      const rr = (Rb * Math.pow(1 - u, 0.95) + 0.024) * 0.97
+      const a = u * Math.PI * 2 * 5 + 0.4
+      const b = dec.bulb
+      const v = 0.85 + 0.3 * r()
+      const c: V3 = [b[0], b[1] * v, b[2] * v]
+      const s = sphere(m, 0.0042, M.bulb, c, [o.at[0] + Math.sin(a) * rr, o.at[1] + yy, o.at[2] + Math.cos(a) * rr], 5)
+      setKeys(m, s, m.count, () => o.k1 - 0.06 + 0.06 * u)
+    }
+    for (const f of [0.2, 0.45, 0.7])
+      dec.lights.push({ pos: [o.at[0], o.at[1] + H * f, o.at[2]], col: dec.bulb, power: 0.05 * (1.15 - f) * pw, on: o.k1 - 0.04 + 0.04 * f })
   }
   const sf = m.count
   const pts: [number, number][] = []
@@ -309,29 +362,41 @@ function fir(m: Mesh, o: FirOpts) {
     const rr = i % 2 ? 0.016 : 0.038
     pts.push([Math.sin(a) * rr, Math.cos(a) * rr])
   }
-  prism(m, pts, 0.01, M.star, [1, 0.8, 0.42])
+  prism(m, pts, 0.01, M.star, dec.star ?? [1, 0.8, 0.42])
   m.xform(sf, rotY(0.5), [o.at[0], o.at[1] + H * 0.97 + 0.03, o.at[2]])
   setKeys(m, sf, m.count, () => o.k1 + 0.01)
-  for (const f of [0.2, 0.45, 0.7])
-    o.decorate.lights.push({ pos: [o.at[0], o.at[1] + H * f, o.at[2]], col: o.decorate.bulb, power: 0.05 * (1.15 - f), on: o.k1 - 0.04 + 0.04 * f })
-  o.decorate.lights.push({ pos: [o.at[0], o.at[1] + H * 0.97 + 0.03, o.at[2]], col: [1, 0.8, 0.45], power: 0.02, on: o.k1 + 0.01 })
+  dec.lights.push({ pos: [o.at[0], o.at[1] + H * 0.97 + 0.03, o.at[2]], col: [1, 0.8, 0.45], power: 0.02 * pw, on: o.k1 + 0.01 })
+}
+
+const APPLES: V3[] = [[0.5, 0.04, 0.03], [0.58, 0.09, 0.04], [0.46, 0.03, 0.05], [0.62, 0.16, 0.05]]
+/** Bottom to top: a flame's orange tip, its white heart, and the blue at its root. */
+const FLAME: V3[] = [[1, 0.46, 0.16], [1, 0.62, 0.26], [1, 0.84, 0.52], [1, 0.9, 0.66], [0.8, 0.64, 0.56], [0.36, 0.4, 0.72]]
+
+/** A clip-on candle standing on a branch: a gilt cup, a cream wax stick and its flame. */
+function candle(m: Mesh, at: V3, hgt: number) {
+  const from = m.count
+  lathe(m, [[0.0042, 0.0014], [0.0046, 0.0004], [0.0022, -0.0026]], 8, M.bauble, [0.8, 0.6, 0.26], { at })
+  lathe(m, [[0, hgt + 0.0004], [0.0024, hgt], [0.0027, hgt - 0.0012], [0.0027, 0]], 8, M.paint, [0.86, 0.82, 0.7], { at })
+  const flame = m.count
+  lathe(m, [[0, 0.0155], [0.0015, 0.012], [0.0031, 0.0076], [0.0036, 0.0046], [0.0028, 0.0015], [0, 0]], 8, M.flame, (i) => FLAME[i], { at: [at[0], at[1] + hgt + 0.0012, at[2]] })
+  return { from, flame }
 }
 
 // ---------- cottage ----------
 const TRIM: V3 = [0.84, 0.79, 0.68]
 
-/** A four-pane window facing +z with a frame, muntins, a sill and a ledge of snow. */
-function windowUnit(m: Mesh, w: number, h: number) {
-  const t = 0.011
+/** A four-pane window facing +z with a frame, muntins, a sill and a ledge of snow; s scales the woodwork. */
+function windowUnit(m: Mesh, w: number, h: number, s = 1) {
+  const t = 0.011 * s
   rbox(m, [w, h, 0.006], 0.0015, M.window, [1, 0.62, 0.3], { seg: 3, at: [0, 0, 0] })
-  rbox(m, [w + t * 2, t, 0.014], 0.003, M.trim, TRIM, { at: [0, h / 2 + t / 2, 0.004] })
-  rbox(m, [w + t * 2, t, 0.014], 0.003, M.trim, TRIM, { at: [0, -h / 2 - t / 2, 0.004] })
-  rbox(m, [t, h, 0.014], 0.003, M.trim, TRIM, { at: [w / 2 + t / 2, 0, 0.004] })
-  rbox(m, [t, h, 0.014], 0.003, M.trim, TRIM, { at: [-w / 2 - t / 2, 0, 0.004] })
-  rbox(m, [0.0045, h, 0.008], 0.0015, M.trim, TRIM, { at: [0, 0, 0.004] })
-  rbox(m, [w, 0.0045, 0.008], 0.0015, M.trim, TRIM, { at: [0, h * 0.06, 0.004] })
-  rbox(m, [w + 0.036, 0.009, 0.026], 0.003, M.trim, TRIM, { at: [0, -h / 2 - t - 0.003, 0.012] })
-  rbox(m, [w + 0.03, 0.015, 0.022], 0.007, M.snow, SNOW, { seg: 4, disp: lumpy(0.0025, 120), at: [0, -h / 2 - t + 0.007, 0.014] })
+  rbox(m, [w + t * 2, t, 0.014 * s], 0.003 * s, M.trim, TRIM, { at: [0, h / 2 + t / 2, 0.004 * s] })
+  rbox(m, [w + t * 2, t, 0.014 * s], 0.003 * s, M.trim, TRIM, { at: [0, -h / 2 - t / 2, 0.004 * s] })
+  rbox(m, [t, h, 0.014 * s], 0.003 * s, M.trim, TRIM, { at: [w / 2 + t / 2, 0, 0.004 * s] })
+  rbox(m, [t, h, 0.014 * s], 0.003 * s, M.trim, TRIM, { at: [-w / 2 - t / 2, 0, 0.004 * s] })
+  rbox(m, [0.0045 * s, h, 0.008 * s], 0.0015 * s, M.trim, TRIM, { at: [0, 0, 0.004 * s] })
+  rbox(m, [w, 0.0045 * s, 0.008 * s], 0.0015 * s, M.trim, TRIM, { at: [0, h * 0.06, 0.004 * s] })
+  rbox(m, [w + 0.036 * s, 0.009 * s, 0.026 * s], 0.003 * s, M.trim, TRIM, { at: [0, -h / 2 - t - 0.003 * s, 0.012 * s] })
+  rbox(m, [w + 0.03 * s, 0.015 * s, 0.022 * s], 0.007 * s, M.snow, SNOW, { seg: 4, disp: lumpy(0.0025 * s, 120 / s), at: [0, -h / 2 - t + 0.007 * s, 0.014 * s] })
 }
 
 export function cottage(grains: number): Scene {
@@ -510,14 +575,605 @@ export function cottage(grains: number): Scene {
   return { id: "cottage", mesh: m, lights, targets: sampleTargets(m, grains, 77) }
 }
 
+// ---------- village ----------
+const IRON: V3 = [0.035, 0.035, 0.04]
+const BOARD: V3 = [0.72, 0.7, 0.64]
+const SLATE: V3 = [0.085, 0.085, 0.095]
+const STONE: V3 = [0.26, 0.25, 0.24]
+const GILT: V3 = [0.85, 0.62, 0.25]
+/** Leaded glass: mostly amber and gold, with some ruby, a few blues and a green. */
+const GLASS: V3[] = [[1, 0.72, 0.34], [1, 0.72, 0.34], [1, 0.62, 0.26], [0.95, 0.3, 0.14], [0.3, 0.42, 1], [1, 0.82, 0.5], [0.45, 0.8, 0.4], [1, 0.66, 0.3]]
+/** Stands a lathe (built about +Y) up as a disc or ring facing +z. */
+const faceZ = (v: V3): V3 => [v[2], v[0], v[1]]
+
+/** The round head of an arched frame: half a ring of radius R in the x-y plane, facing +z. */
+function archHead(m: Mesh, R: number, t: number, d: number, mat: number, col: V3, at: V3) {
+  const f = lathe(m, [[R, d], [R + t, d], [R + t, -d], [R, -d], [R, d]], 14, mat, col, { arc: Math.PI })
+  m.xform(f, faceZ, at)
+}
+
+/** A tall arched window of leaded coloured glass facing +z, centred on the origin. */
+function archWindow(m: Mesh, w: number, h: number, seed: number) {
+  const r = rng(seed)
+  const R = w / 2
+  const hs = h - R
+  const y0 = -h / 2
+  rbox(m, [w, hs, 0.003], 0.001, M.iron, IRON, { seg: 2, at: [0, y0 + hs / 2, -0.0015] })
+  const lead = lathe(m, [[0, 0.0015], [R, 0.0015], [R, -0.0015], [0, -0.0015]], 12, M.iron, IRON, { arc: Math.PI })
+  m.xform(lead, faceZ, [0, y0 + hs, -0.0015])
+  const cols = 2, rows = 4
+  const gw = w / cols, gh = hs / rows
+  for (let i = 0; i < cols; i++)
+    for (let j = 0; j < rows; j++)
+      rbox(m, [gw - 0.0024, gh - 0.0024, 0.003], 0.0006, M.window, GLASS[Math.floor(r() * GLASS.length)], { seg: 2, at: [-w / 2 + gw * (i + 0.5), y0 + gh * (j + 0.5), 0.0005] })
+  const head = lathe(m, [[0, 0.0015], [R - 0.0018, 0.0015], [R - 0.0018, -0.0015], [0, -0.0015]], 12, M.window, GLASS[0], { arc: Math.PI })
+  m.xform(head, faceZ, [0, y0 + hs + 0.0012, 0.0005])
+  const t = 0.007
+  for (const sx of [-1, 1]) rbox(m, [t, hs, 0.01], 0.002, M.trim, TRIM, { at: [sx * (R + t / 2), y0 + hs / 2, 0.003] })
+  archHead(m, R, t, 0.005, M.trim, TRIM, [0, y0 + hs, 0.003])
+  rbox(m, [w + 0.022, 0.007, 0.018], 0.0025, M.trim, TRIM, { at: [0, y0 - 0.0035, 0.008] })
+  rbox(m, [w + 0.018, 0.011, 0.016], 0.005, M.snow, SNOW, { seg: 3, disp: lumpy(0.002, 120), at: [0, y0 + 0.002, 0.01] })
+}
+
+/** A square pyramid with flat, subdivided faces; base centred on the origin at y = 0. */
+function pyramid(m: Mesh, half: number, height: number, mat: number, col: V3, seg = 10) {
+  const apex: V3 = [0, height, 0]
+  const cs: V3[] = [[half, 0, half], [half, 0, -half], [-half, 0, -half], [-half, 0, half]]
+  for (let e = 0; e < 4; e++) {
+    const a = cs[e], b = cs[(e + 1) % 4]
+    const n = norm(cross(sub(b, a), sub(apex, a)))
+    const id: number[][] = []
+    for (let j = 0; j <= seg; j++) {
+      id.push([])
+      for (let i = 0; i <= seg - j; i++) {
+        const u = i / seg, w = j / seg
+        id[j].push(m.vert([a[0] + (b[0] - a[0]) * u + (apex[0] - a[0]) * w, a[1] + (apex[1] - a[1]) * w, a[2] + (b[2] - a[2]) * u + (apex[2] - a[2]) * w], n, col, mat))
+      }
+    }
+    for (let j = 0; j < seg; j++)
+      for (let i = 0; i < seg - j; i++) {
+        m.tri(id[j][i], id[j][i + 1], id[j + 1][i])
+        if (i < seg - j - 1) m.tri(id[j][i + 1], id[j + 1][i + 1], id[j + 1][i])
+      }
+  }
+}
+
+/** Roof slabs on a gable whose ridge runs along x, snow lying thick on both, a snow ridge and icicles on both eaves. */
+function gableRoof(m: Mesh, o: { W: number; D: number; Hw: number; Hr: number; ov: number; col: V3; seed: number; th?: number; st?: number; seg?: number; icicles?: number }) {
+  const { W, D, Hw, Hr, ov } = o
+  const th = o.th ?? 0.016, st = o.st ?? 0.032
+  const L = Math.hypot(D / 2, Hr)
+  const pitch = Math.atan2(Hr, D / 2)
+  const along = (s: number, off: number): V3 => [0, Hw + Hr + (-Hr / L) * s + (D / 2 / L) * off, (D / 2 / L) * s + (Hr / L) * off]
+  const sc = (L + ov) / 2
+  const slabs = m.count
+  for (const side of [0, 1]) {
+    const f = m.count
+    rbox(m, [W + ov * 2, th, L + ov], 0.003, M.roof, o.col, { rot: rotX(pitch), at: along(sc, th / 2) })
+    if (side) m.xform(f, rotY(Math.PI))
+  }
+  const snow = m.count
+  for (const side of [0, 1]) {
+    const f = m.count
+    rbox(m, [W + ov * 2 - 0.008, st, L + ov - 0.004], Math.min(0.015, st * 0.45), M.snow, SNOW, { seg: o.seg ?? 24, disp: lumpy(0.006, 17), rot: rotX(pitch), at: along(sc + 0.005, th + st * 0.4) })
+    if (side) m.xform(f, rotY(Math.PI))
+  }
+  rbox(m, [W + ov * 2 - 0.004, st * 1.1, st * 1.3], st * 0.5, M.snow, SNOW, { seg: 6, disp: lumpy(0.004, 30), at: [0, Hw + Hr + th + st * 0.28, 0] })
+  const r = rng(o.seed)
+  const n = o.icicles ?? 10
+  for (const sz of [1, -1]) {
+    const eave = along(L + ov - 0.006, 0.002)
+    for (let i = 0; i < n; i++) {
+      if (r() < 0.25) continue
+      const x = -W / 2 - ov + 0.02 + (i / (n - 1)) * (W + ov * 2 - 0.04) + (r() - 0.5) * 0.01
+      const len = 0.008 + r() * r() * 0.04
+      lathe(m, [[0.0028, 0.004], [0.0045, 0], [0.003, -len * 0.3], [0.0004, -len]], 6, M.ice, [0.86, 0.92, 1], { at: [x, eave[1], sz * eave[2]] })
+    }
+  }
+  return { slabs, snow }
+}
+
+function wreath(m: Mesh, at: V3, R: number) {
+  const ring: [number, number][] = []
+  for (let i = 0; i <= 12; i++) {
+    const a = (i / 12) * Math.PI * 2
+    ring.push([R + Math.cos(a) * R * 0.38, Math.sin(a) * R * 0.38])
+  }
+  const f = m.count
+  lathe(m, ring, 18, M.needles, [0.03, 0.11, 0.05])
+  m.xform(f, rotX(Math.PI / 2), at)
+  sphere(m, R * 0.3, M.bauble, [0.66, 0.03, 0.04], [at[0], at[1] - R, at[2] + R * 0.4], 6)
+}
+
+interface HouseOpts { W: number; D: number; Hw: number; Hr: number; wall: V3; door: V3; roof: V3; chimney: boolean; seed: number; k0: number }
+
+/** A small village house in its own frame: front at +z, ground at y = 0, ridge along x. */
+function house(m: Mesh, o: HouseOpts) {
+  const { W, D, Hw, Hr, k0 } = o
+  const front = D / 2 + 0.002
+  let f = m.count
+  extrudeZY(m, [[-D / 2, 0], [D / 2, 0], [D / 2, Hw], [0, Hw + Hr], [-D / 2, Hw]], -W / 2, W / 2, M.siding, o.wall, 8)
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) rbox(m, [0.016, Hw, 0.016], 0.003, M.trim, TRIM, { at: [(sx * W) / 2, Hw / 2, (sz * D) / 2] })
+  rbox(m, [W + 0.02, 0.026, D + 0.02], 0.005, M.brick, STONE, { at: [0, 0.013, 0] })
+  for (const sz of [-1, 1]) rbox(m, [W + 0.024, 0.011, 0.011], 0.003, M.trim, TRIM, { at: [0, Hw - 0.005, (sz * D) / 2 + 0.003] })
+  m.keys(f, k0, k0 + 0.16, 0.02, o.seed)
+  f = m.count
+  const ww = 0.048, wh = 0.06, wy = Hw * 0.56
+  const place = (build: () => void, rot: (v: V3) => V3, at: V3) => {
+    const g = m.count
+    build()
+    m.xform(g, rot, at)
+  }
+  for (const sx of [-1, 1]) place(() => windowUnit(m, ww, wh, 0.72), (v) => v, [sx * W * 0.29, wy, front])
+  for (const sx of [-1, 1]) place(() => windowUnit(m, ww * 0.9, wh * 0.9, 0.72), rotY((sx * Math.PI) / 2), [sx * (W / 2 + 0.002), wy, 0])
+  for (const sx of [-1, 1]) place(() => windowUnit(m, 0.032, 0.04, 0.6), rotY((sx * Math.PI) / 2), [sx * (W / 2 + 0.002), Hw + Hr * 0.36, 0])
+  for (const sx of [-1, 1]) place(() => windowUnit(m, ww, wh, 0.72), rotY(Math.PI), [sx * W * 0.24, wy, -front])
+  const dh = Hw * 0.6, dw = 0.046
+  rbox(m, [dw, dh, 0.01], 0.003, M.door, o.door, { at: [0, 0.026 + dh / 2, front + 0.002] })
+  rbox(m, [dw + 0.02, 0.01, 0.014], 0.003, M.trim, TRIM, { at: [0, 0.026 + dh + 0.005, front + 0.005] })
+  for (const sx of [-1, 1]) rbox(m, [0.009, dh + 0.004, 0.014], 0.003, M.trim, TRIM, { at: [sx * (dw / 2 + 0.0045), 0.026 + dh / 2, front + 0.005] })
+  sphere(m, 0.0033, M.bauble, [0.85, 0.6, 0.25], [dw * 0.3, 0.026 + dh * 0.48, front + 0.009], 6)
+  rbox(m, [dw + 0.04, 0.026, 0.044], 0.005, M.brick, [0.3, 0.28, 0.26], { at: [0, 0.013, front + 0.022] })
+  rbox(m, [dw + 0.034, 0.012, 0.038], 0.0055, M.snow, SNOW, { seg: 4, disp: lumpy(0.0025), at: [0, 0.027, front + 0.022] })
+  wreath(m, [0, 0.026 + dh * 0.74, front + 0.01], 0.012)
+  m.keys(f, k0 + 0.1, k0 + 0.24, 0.02, o.seed + 1)
+  f = m.count
+  const rf = gableRoof(m, { W, D, Hw, Hr, ov: 0.026, col: o.roof, seed: o.seed + 2, st: 0.03, seg: 22, icicles: Math.round(W * 50) })
+  m.keys(rf.slabs, k0 + 0.2, k0 + 0.28, 0.02, o.seed + 3, rf.snow)
+  m.keys(rf.snow, k0 + 0.28, k0 + 0.34, 0.02, o.seed + 4)
+  if (o.chimney) {
+    f = m.count
+    const cx = W * 0.27, cz = -D * 0.2, top = Hw + Hr + 0.05
+    rbox(m, [0.046, 0.14, 0.046], 0.003, M.brick, [0.34, 0.14, 0.1], { at: [cx, top - 0.07, cz] })
+    rbox(m, [0.058, 0.014, 0.058], 0.003, M.brick, STONE, { at: [cx, top, cz] })
+    rbox(m, [0.056, 0.024, 0.056], 0.011, M.snow, SNOW, { seg: 5, disp: lumpy(0.004, 60), at: [cx, top + 0.016, cz] })
+    m.keys(f, k0 + 0.22, k0 + 0.34, 0.02, o.seed + 5)
+  }
+  return { wy, front }
+}
+
+/** A gas lamp on an iron post, its glass lit, its cap under snow. */
+function lampPost(m: Mesh, lp: V3) {
+  lathe(m, [[0.005, 0.27], [0.0055, 0.04], [0.011, 0.02], [0.013, 0]], 10, M.iron, IRON, { at: lp })
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) rbox(m, [0.003, 0.034, 0.003], 0.001, M.iron, IRON, { at: [lp[0] + sx * 0.013, lp[1] + 0.29, lp[2] + sz * 0.013] })
+  rbox(m, [0.022, 0.03, 0.022], 0.002, M.lamp, [1, 0.78, 0.5], { at: [lp[0], lp[1] + 0.29, lp[2]] })
+  lathe(m, [[0.0, 0.02], [0.03, 0.0], [0.026, -0.004]], 12, M.iron, IRON, { at: [lp[0], lp[1] + 0.314, lp[2]] })
+  rbox(m, [0.042, 0.016, 0.042], 0.008, M.snow, SNOW, { seg: 3, at: [lp[0], lp[1] + 0.333, lp[2]] })
+}
+
+/** A slatted park bench with snow on its seat, facing +z. */
+function bench(m: Mesh) {
+  const W = 0.1, wood: V3 = [0.22, 0.12, 0.06]
+  for (let i = 0; i < 3; i++) rbox(m, [W, 0.004, 0.009], 0.0015, M.wood, wood, { at: [0, 0.032, -0.011 + i * 0.011] })
+  for (let i = 0; i < 2; i++) rbox(m, [W, 0.009, 0.004], 0.0015, M.wood, wood, { rot: rotX(-0.2), at: [0, 0.05 + i * 0.013, -0.021 - i * 0.0026] })
+  for (const sx of [-1, 1]) {
+    rbox(m, [0.004, 0.032, 0.03], 0.0015, M.iron, IRON, { at: [sx * W * 0.4, 0.016, -0.002] })
+    rbox(m, [0.004, 0.04, 0.004], 0.0015, M.iron, IRON, { rot: rotX(-0.2), at: [sx * W * 0.4, 0.052, -0.022] })
+  }
+  rbox(m, [W - 0.006, 0.008, 0.03], 0.0038, M.snow, SNOW, { seg: 4, disp: lumpy(0.002, 90), at: [0, 0.037, 0] })
+  rbox(m, [W - 0.01, 0.006, 0.006], 0.0028, M.snow, SNOW, { seg: 3, at: [0, 0.072, -0.026] })
+}
+
+/**
+ * A white clapboard church in its own frame (ground at y = 0): a nave along x with tall leaded
+ * windows down both sides and a rose window in its far gable, and at its +x end a tower with a
+ * lit fanlight over the door, clocks, an open belfry with a bell and a lamp, and a slate spire.
+ */
+function church(m: Mesh, X: (p: V3) => V3, lights: SceneLight[]) {
+  const NL = 0.34, ND = 0.19, NH = 0.19, NR = 0.11
+  const T = 0.118, tx = NL / 2 + T / 2 - 0.014, TH = 0.33
+  const by = TH + 0.008, bh = 0.1
+  const keyed = (k0: number, k1: number, seed: number, build: () => void) => {
+    const f = m.count
+    build()
+    m.keys(f, k0, k1, 0.02, seed, m.count)
+  }
+  const place = (build: () => void, rot: (v: V3) => V3, at: V3) => {
+    const g = m.count
+    build()
+    m.xform(g, rot, at)
+  }
+  keyed(0.15, 0.34, 61, () => {
+    extrudeZY(m, [[-ND / 2, 0], [ND / 2, 0], [ND / 2, NH], [0, NH + NR], [-ND / 2, NH]], -NL / 2, NL / 2, M.siding, BOARD, 10)
+    for (const sz of [-1, 1]) rbox(m, [0.02, NH, 0.02], 0.004, M.trim, TRIM, { at: [-NL / 2, NH / 2, (sz * ND) / 2] })
+    rbox(m, [NL + 0.024, 0.03, ND + 0.024], 0.006, M.brick, STONE, { at: [0, 0.015, 0] })
+    for (const sz of [-1, 1]) rbox(m, [NL + 0.03, 0.013, 0.013], 0.004, M.trim, TRIM, { at: [0, NH - 0.006, (sz * ND) / 2 + 0.004] })
+  })
+  keyed(0.24, 0.38, 62, () => {
+    for (const sz of [-1, 1])
+      for (let i = 0; i < 3; i++)
+        place(() => archWindow(m, 0.046, 0.12, 70 + i + (sz > 0 ? 0 : 5)), rotY(sz > 0 ? 0 : Math.PI), [-NL / 2 + (NL * (i + 0.5)) / 3 - 0.014, NH * 0.5, sz * (ND / 2 + 0.002)])
+    place(
+      () => {
+        const gold = GLASS[0], ruby = GLASS[3], blue = GLASS[4]
+        lathe(m, [[0, 0.003], [0.011, 0.003], [0.012, 0.003], [0.022, 0.003], [0.023, 0.003], [0.034, 0.003], [0.034, -0.003]], 24, M.window, (i) => (i < 2 ? gold : i < 4 ? ruby : blue))
+        for (let k = 0; k < 4; k++) rbox(m, [0.068, 0.008, 0.0022], 0.0008, M.iron, IRON, { rot: rotY((k * Math.PI) / 4) })
+        lathe(m, [[0.034, 0.008], [0.044, 0.008], [0.046, 0], [0.044, -0.008], [0.034, -0.008]], 24, M.trim, TRIM)
+      },
+      (v) => rotY(Math.PI / 2)(rotX(Math.PI / 2)(v)),
+      [-NL / 2 - 0.004, NH + 0.046, 0],
+    )
+  })
+  const rf = gableRoof(m, { W: NL, D: ND, Hw: NH, Hr: NR, ov: 0.026, col: SLATE, seed: 63, st: 0.026, seg: 28, icicles: 16 })
+  m.keys(rf.slabs, 0.36, 0.46, 0.02, 64, rf.snow)
+  m.keys(rf.snow, 0.46, 0.54, 0.02, 65)
+  keyed(0.17, 0.5, 66, () => {
+    rbox(m, [T, TH, T], 0.004, M.siding, BOARD, { at: [tx, TH / 2, 0], seg: 12 })
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) rbox(m, [0.018, TH, 0.018], 0.004, M.trim, TRIM, { at: [tx + (sx * T) / 2, TH / 2, (sz * T) / 2] })
+    rbox(m, [T + 0.03, 0.016, T + 0.03], 0.005, M.trim, TRIM, { at: [tx, TH, 0] })
+    rbox(m, [T + 0.014, 0.01, T + 0.014], 0.003, M.trim, TRIM, { at: [tx, TH * 0.58, 0] })
+    rbox(m, [T + 0.02, 0.03, T + 0.02], 0.006, M.brick, STONE, { at: [tx, 0.015, 0] })
+  })
+  keyed(0.3, 0.5, 67, () => {
+    // the west door, under a lit fanlight, with a wreath; a step swept of snow
+    place(
+      () => {
+        const dh = 0.11, dw = 0.058, y0 = 0.03
+        rbox(m, [dw, dh, 0.012], 0.003, M.door, [0.3, 0.05, 0.04], { at: [0, y0 + dh / 2, 0] })
+        rbox(m, [0.003, dh, 0.004], 0.001, M.door, [0.18, 0.03, 0.025], { at: [0, y0 + dh / 2, 0.007] })
+        const fan = lathe(m, [[0, 0.003], [dw / 2, 0.003], [dw / 2, -0.003], [0, -0.003]], 12, M.window, [1, 0.72, 0.36], { arc: Math.PI })
+        m.xform(fan, faceZ, [0, y0 + dh + 0.002, 0])
+        for (const sx of [-1, 1]) rbox(m, [0.01, dh + 0.004, 0.016], 0.003, M.trim, TRIM, { at: [sx * (dw / 2 + 0.005), y0 + dh / 2, 0.003] })
+        archHead(m, dw / 2, 0.01, 0.008, M.trim, TRIM, [0, y0 + dh + 0.002, 0.003])
+        wreath(m, [0, y0 + dh * 0.66, 0.012], 0.013)
+        rbox(m, [dw + 0.05, 0.03, 0.05], 0.005, M.brick, [0.3, 0.28, 0.26], { at: [0, 0.015, 0.024] })
+        rbox(m, [dw + 0.044, 0.012, 0.012], 0.0055, M.snow, SNOW, { seg: 4, disp: lumpy(0.0025), at: [0, 0.03, 0.042] })
+      },
+      rotY(Math.PI / 2),
+      [tx + T / 2 + 0.002, 0, 0],
+    )
+    // a small arched window above the door, and clocks on the three faces clear of the nave roof
+    place(() => archWindow(m, 0.034, 0.07, 79), rotY(Math.PI / 2), [tx + T / 2 + 0.002, TH * 0.44, 0])
+    for (let k = 0; k < 3; k++) {
+      const dir: V3 = [[0, 0, 1], [1, 0, 0], [0, 0, -1]][k] as V3
+      place(
+        () => {
+          lathe(m, [[0, 0.002], [0.027, 0.002], [0.027, -0.002]], 24, M.window, [1, 0.94, 0.8])
+          lathe(m, [[0.027, 0.0045], [0.032, 0.0045], [0.0335, 0], [0.032, -0.0045], [0.027, -0.0045]], 24, M.iron, IRON)
+          for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2
+            rbox(m, [0.004, 0.0016, 0.002], 0.0006, M.iron, IRON, { rot: rotY(a), at: [Math.cos(a) * 0.022, 0.0026, -Math.sin(a) * 0.022] })
+          }
+          // five to midnight
+          rbox(m, [0.019, 0.0016, 0.0024], 0.0007, M.iron, IRON, { rot: rotY(Math.PI / 6), at: [0.866 * 0.0085, 0.0034, -0.5 * 0.0085] })
+          rbox(m, [0.013, 0.0016, 0.003], 0.0008, M.iron, IRON, { rot: rotY(0.044), at: [0.0057, 0.0042, -0.00025] })
+        },
+        (v) => rotY(Math.atan2(dir[0], dir[2]))(faceZ(v)),
+        [tx + dir[0] * (T / 2 + 0.003), TH - 0.062, dir[2] * (T / 2 + 0.003)],
+      )
+    }
+  })
+  keyed(0.5, 0.6, 68, () => {
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) rbox(m, [0.02, bh, 0.02], 0.004, M.trim, TRIM, { at: [tx + sx * (T / 2 - 0.012), by + bh / 2, sz * (T / 2 - 0.012)] })
+    const R = (T - 0.044) / 2
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2
+      place(() => archHead(m, R, 0.009, 0.006, M.trim, TRIM, [0, 0, 0]), rotY(a), [tx + Math.sin(a) * (T / 2 - 0.012), by + bh - R - 0.012, Math.cos(a) * (T / 2 - 0.012)])
+    }
+    rbox(m, [T - 0.006, 0.012, T - 0.006], 0.003, M.trim, TRIM, { at: [tx, by + 0.006, 0] })
+    rbox(m, [T + 0.026, 0.014, T + 0.026], 0.005, M.trim, TRIM, { at: [tx, by + bh + 0.007, 0] })
+    lathe(m, [[0, 0.03], [0.009, 0.029], [0.012, 0.022], [0.014, 0.01], [0.019, 0.0], [0.0185, -0.003]], 16, M.bauble, [0.62, 0.42, 0.16], { at: [tx, by + 0.03, 0] })
+    rbox(m, [0.006, 0.006, T - 0.03], 0.002, M.wood, [0.2, 0.13, 0.08], { at: [tx, by + 0.064, 0] })
+  })
+  keyed(0.9, 0.92, 69, () => sphere(m, 0.0075, M.lamp, [1, 0.78, 0.46], [tx, by + 0.078, 0], 8))
+  keyed(0.6, 0.78, 70, () => {
+    const sy = by + bh + 0.014
+    place(() => pyramid(m, T / 2 - 0.006, 0.3, M.roof, SLATE, 12), (v) => v, [tx, sy, 0])
+    sphere(m, 0.0075, M.bauble, GILT, [tx, sy + 0.302, 0], 8)
+    lathe(m, [[0, 0.05], [0.0016, 0.0], [0.0026, -0.004]], 6, M.bauble, GILT, { at: [tx, sy + 0.308, 0] })
+  })
+  keyed(0.56, 0.66, 71, () => {
+    rbox(m, [T + 0.02, 0.014, T + 0.02], 0.0065, M.snow, SNOW, { seg: 6, disp: lumpy(0.003, 60), at: [tx, by + bh + 0.019, 0] })
+    rbox(m, [T + 0.026, 0.012, T + 0.026], 0.0055, M.snow, SNOW, { seg: 6, disp: lumpy(0.003, 60), at: [tx, TH + 0.012, 0] })
+  })
+  lights.push({ pos: X([-0.014, NH * 0.5, ND / 2 + 0.06]), col: [1, 0.6, 0.28], power: 0.03, on: 0.93 })
+  lights.push({ pos: X([-0.014, NH * 0.5, -ND / 2 - 0.06]), col: [1, 0.6, 0.28], power: 0.016, on: 0.94 })
+  lights.push({ pos: X([tx, by + 0.05, 0]), col: [1, 0.72, 0.4], power: 0.022, on: 0.92 })
+  lights.push({ pos: X([tx + T / 2 + 0.06, 0.1, 0]), col: [1, 0.62, 0.3], power: 0.01, on: 0.93 })
+}
+
+export function village(grains: number): Scene {
+  const m = new Mesh()
+  const lights: SceneLight[] = []
+  const h: Height = (x, z) => {
+    const r = Math.hypot(x, z)
+    return GROUND_Y + 0.028 * (1 - (r / 0.8) ** 2) + 0.024 * (fbm(x * 3 + 7.3, z * 3 + 1.9) - 0.5) + 0.06 * Math.max(0, (r - 0.6) / 0.2) ** 2
+  }
+  ground(m, h, 0, 0.14, 7)
+
+  // the church, turned so its tower and long side both face the square
+  const cr = rotY(-0.42)
+  const CT: V3 = [-0.3, h(-0.3, -0.24) - 0.018, -0.24]
+  const CX = (p: V3): V3 => {
+    const q = cr(p)
+    return [q[0] + CT[0], q[1] + CT[1], q[2] + CT[2]]
+  }
+  {
+    const f = m.count
+    church(m, CX, lights)
+    m.xform(f, cr, CT)
+  }
+
+  // houses round the square
+  const homes: [number, number, number, HouseOpts][] = [
+    [0.37, -0.39, -0.5, { W: 0.22, D: 0.16, Hw: 0.15, Hr: 0.1, wall: [0.15, 0.25, 0.42], door: [0.45, 0.06, 0.05], roof: [0.1, 0.08, 0.07], chimney: true, seed: 101, k0: 0.18 }],
+    [0.57, -0.02, -1.15, { W: 0.18, D: 0.15, Hw: 0.17, Hr: 0.11, wall: [0.5, 0.33, 0.12], door: [0.05, 0.16, 0.1], roof: [0.12, 0.09, 0.08], chimney: false, seed: 111, k0: 0.2 }],
+    [-0.6, 0.1, 1.15, { W: 0.18, D: 0.14, Hw: 0.13, Hr: 0.095, wall: [0.42, 0.09, 0.06], door: [0.06, 0.16, 0.1], roof: [0.1, 0.08, 0.07], chimney: true, seed: 121, k0: 0.22 }],
+  ]
+  for (const [x, z, ry, o] of homes) {
+    const f = m.count
+    const hw = house(m, o)
+    const at: V3 = [x, h(x, z) - 0.016, z]
+    const rot = rotY(ry)
+    m.xform(f, rot, at)
+    const p = rot([0, hw.wy, hw.front + 0.1])
+    lights.push({ pos: [p[0] + at[0], p[1] + at[1], p[2] + at[2]], col: [1, 0.55, 0.22], power: 0.018, on: 0.93 })
+  }
+
+  // gas lamps by the pond, and a bench facing it
+  for (const [x, z] of [[-0.17, 0.5], [0.43, 0.27]] as const) {
+    const lp: V3 = [x, h(x, z) - 0.004, z]
+    const f = m.count
+    lampPost(m, lp)
+    m.keys(f, 0.3, 0.42, 0.02, 131)
+    lights.push({ pos: [lp[0], lp[1] + 0.29, lp[2]], col: [1, 0.7, 0.4], power: 0.026, on: 0.9 })
+  }
+  {
+    const f = m.count
+    bench(m)
+    m.xform(f, rotY(-0.15), [0.1, h(0.1, 0.2) - 0.004, 0.2])
+    m.keys(f, 0.2, 0.3, 0.02, 133)
+  }
+
+  // plain firs at the edges, and the village tree hung with warm white lights
+  fir(m, { at: [-0.6, h(-0.6, -0.3) - 0.02, -0.3], height: 0.34, radius: 0.1, tiers: 8, seed: 141, snowy: 0.65, k0: 0.36, k1: 0.6 })
+  fir(m, { at: [0.08, h(0.08, -0.62) - 0.02, -0.62], height: 0.38, radius: 0.1, tiers: 8, seed: 142, snowy: 0.65, k0: 0.38, k1: 0.62 })
+  fir(m, { at: [0.6, h(0.6, -0.4) - 0.02, -0.4], height: 0.44, radius: 0.1, tiers: 9, seed: 143, snowy: 0.65, k0: 0.4, k1: 0.62 })
+  fir(m, { at: [-0.4, h(-0.4, 0.46) - 0.02, 0.46], height: 0.22, radius: 0.07, tiers: 6, seed: 144, snowy: 0.65, k0: 0.32, k1: 0.52 })
+  fir(m, { at: [0.25, h(0.25, 0.02) - 0.02, 0.02], height: 0.32, radius: 0.095, tiers: 8, seed: 145, snowy: 0.4, k0: 0.5, k1: 0.86, decorate: { lights, bulb: [1, 0.8, 0.52], nbulb: 40, power: 0.4, star: [1, 0.86, 0.56] } })
+
+  for (let i = 0; i < m.count; i++) {
+    const o = i * STRIDE
+    if (m.v[o + 9] === M.window) m.v[o + 10] = 0.92 + 0.03 * ((i * 0.618) % 1)
+    if (m.v[o + 9] === M.lamp) m.v[o + 10] = Math.max(m.v[o + 10], 0.9)
+  }
+  bakeAO(m)
+  return { id: "village", mesh: m, lights, targets: sampleTargets(m, grains, 78) }
+}
+
+// ---------- grove ----------
+const COAT: V3 = [0.25, 0.14, 0.07]
+const BELLY: V3 = [0.62, 0.52, 0.4]
+const HOOF: V3 = [0.045, 0.035, 0.03]
+const ANTLER: V3 = [0.55, 0.46, 0.33]
+const BARK: V3 = [0.16, 0.1, 0.065]
+
+/** Flips the triangles added since index t0 if they enclose negative volume, so normals face out. */
+function orient(m: Mesh, t0: number) {
+  const P = (i: number): V3 => [m.v[i * STRIDE], m.v[i * STRIDE + 1], m.v[i * STRIDE + 2]]
+  const c: V3 = [0, 0, 0]
+  let n = 0
+  for (let t = t0; t < m.idx.length; t++) {
+    const p = P(m.idx[t])
+    c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; n++
+  }
+  if (!n) return
+  c[0] /= n; c[1] /= n; c[2] /= n
+  let vol = 0
+  for (let t = t0; t < m.idx.length; t += 3) {
+    const a = sub(P(m.idx[t]), c), b = sub(P(m.idx[t + 1]), c), d = sub(P(m.idx[t + 2]), c)
+    vol += v3.dot(a, cross(b, d))
+  }
+  if (vol >= 0) return
+  for (let t = t0; t < m.idx.length; t += 3) {
+    const x = m.idx[t + 1]
+    m.idx[t + 1] = m.idx[t + 2]
+    m.idx[t + 2] = x
+  }
+}
+
+/** Skins closed rings of equal point count into a capped tube. Normals are left for smoothNormals. */
+function loft(m: Mesh, rings: V3[][], mat: number, col: (j: number, p: V3) => V3) {
+  const from = m.count
+  const t0 = m.idx.length
+  const n = rings[0].length
+  for (let j = 0; j < rings.length; j++) for (const p of rings[j]) m.vert(p, [0, 1, 0], col(j, p), mat)
+  for (let j = 0; j < rings.length - 1; j++)
+    for (let i = 0; i < n; i++) {
+      const a = from + j * n + i, b = from + j * n + ((i + 1) % n)
+      m.tri(a, b, a + n)
+      m.tri(b, b + n, a + n)
+    }
+  for (const j of [0, rings.length - 1]) {
+    const ctr = rings[j].reduce<V3>((s, p) => [s[0] + p[0] / n, s[1] + p[1] / n, s[2] + p[2] / n], [0, 0, 0])
+    const tip = m.vert(ctr, [0, 1, 0], col(j, ctr), mat)
+    for (let i = 0; i < n; i++) {
+      const a = from + j * n + i, b = from + j * n + ((i + 1) % n)
+      if (j) m.tri(a, b, tip)
+      else m.tri(b, a, tip)
+    }
+  }
+  orient(m, t0)
+}
+
+/** A tube along a polyline, rings carried along by parallel transport; radii per point. */
+function tube(m: Mesh, path: V3[], radii: number[], n: number, mat: number, col: (j: number, p: V3) => V3, flat = 1) {
+  const rings: V3[][] = []
+  let ref: V3 = [0, 1, 0]
+  for (let j = 0; j < path.length; j++) {
+    const a = path[Math.max(0, j - 1)], b = path[Math.min(path.length - 1, j + 1)]
+    const T = norm(sub(b, a))
+    if (Math.abs(v3.dot(ref, T)) > 0.95) ref = Math.abs(T[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1]
+    const U = norm(cross(T, cross(ref, T)))
+    const W = cross(T, U)
+    ref = U
+    const ring: V3[] = []
+    for (let i = 0; i < n; i++) {
+      const th = (i / n) * Math.PI * 2
+      const cu = Math.cos(th) * radii[j], sw = Math.sin(th) * radii[j] * flat
+      ring.push([path[j][0] + U[0] * cu + W[0] * sw, path[j][1] + U[1] * cu + W[1] * sw, path[j][2] + U[2] * cu + W[2] * sw])
+    }
+    rings.push(ring)
+  }
+  loft(m, rings, mat, col)
+}
+
+/** A Catmull-Rom resampling of a few control points, so limbs and antlers bend smoothly. */
+function curve(pts: V3[], per = 4): V3[] {
+  const out: V3[] = []
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)]
+    for (let k = 0; k < per; k++) {
+      const t = k / per, t2 = t * t, t3 = t2 * t
+      out.push([0, 1, 2].map((c) => 0.5 * (2 * p1[c] + (-p0[c] + p2[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t2 + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * t3)) as V3)
+    }
+  }
+  out.push(pts[pts.length - 1])
+  return out
+}
+const along = (rs: number[], per: number) => {
+  const out: number[] = []
+  for (let i = 0; i < rs.length - 1; i++) for (let k = 0; k < per; k++) out.push(mix(rs[i], rs[i + 1], k / per))
+  out.push(rs[rs.length - 1])
+  return out
+}
+
+/**
+ * A red deer stag in its own frame: facing -x, hooves on y = 0, shoulder about .12, antlers to about .3.
+ * A lofted body, neck and head, legs with a knee and a hock, ears, a tail, glossy eyes and three-tined antlers.
+ */
+function deer(m: Mesh) {
+  const from = m.count
+  const coat = (pale: number): V3 => [mix(COAT[0], BELLY[0], pale), mix(COAT[1], BELLY[1], pale), mix(COAT[2], BELLY[2], pale)]
+  // body
+  const rings: V3[][] = []
+  const X0 = 0.07, E = 0.024, N = 18
+  for (let j = 0; j <= 22; j++) {
+    const u = j / 22
+    const x = mix(X0, -X0, u)
+    const top = 0.117 + 0.007 * u * u
+    const bot = 0.08 - 0.018 * smoothstep(0.25, 0.8, u) + 0.006 * smoothstep(0.85, 1, u)
+    const hw = 0.022 + 0.004 * Math.sin(Math.PI * u)
+    const d = Math.max(0, Math.abs(x) - (X0 - E)) / E
+    const s = Math.sqrt(Math.max(0.02, 1 - d * d))
+    const cy = (top + bot) / 2, hh = ((top - bot) / 2) * s
+    const ring: V3[] = []
+    for (let i = 0; i < N; i++) {
+      const th = (i / N) * Math.PI * 2
+      // a deeper keel under the chest, and a narrower spine than belly
+      const c = Math.cos(th)
+      const w = hw * s * (1 - 0.18 * Math.max(0, c))
+      ring.push([x, cy + hh * c, Math.sin(th) * w])
+    }
+    rings.push(ring)
+  }
+  loft(m, rings, M.paint, (_, p) => coat(smoothstep(0.084, 0.07, p[1]) * 0.85))
+  // neck, rising from the withers; pale at the throat
+  const neck = curve([[-0.044, 0.104, 0], [-0.058, 0.128, 0], [-0.07, 0.148, 0], [-0.077, 0.163, 0]], 3)
+  tube(m, neck, along([0.023, 0.019, 0.015, 0.0125], 3), 14, M.paint, (_, p) => coat(0.7 * smoothstep(0.004, -0.012, p[0] + 0.056 + (p[1] - 0.128) * -0.5) * smoothstep(0.16, 0.115, p[1])))
+  // head: skull to muzzle
+  const head = curve([[-0.072, 0.175, 0], [-0.087, 0.17, 0], [-0.105, 0.16, 0], [-0.123, 0.149, 0]], 3)
+  tube(m, head, along([0.0145, 0.0135, 0.01, 0.0072], 3), 14, M.paint, (j, p) => (j >= 8 ? HOOF : coat(0.55 * smoothstep(0.186, 0.176, p[1]))))
+  for (const sz of [-1, 1]) {
+    sphere(m, 0.0035, M.bauble, [0.02, 0.015, 0.012], [-0.091, 0.174, sz * 0.0105], 6)
+    // ears: a flattened leaf, tilted out and back
+    const e = m.count
+    sphere(m, 0.01, M.paint, coat(0.2), [0, 0, 0], 6)
+    m.xform(e, (v) => [v[0] * 0.45, v[1] * 1.5, v[2] * 0.22])
+    m.xform(e, compose(rotX(sz * -0.9), rotZ(-0.5)), [-0.071, 0.186, sz * 0.016])
+    // antler: a beam sweeping up, out and back, with three tines reaching forward
+    const beam = curve([[-0.079, 0.184, sz * 0.008], [-0.072, 0.21, sz * 0.026], [-0.06, 0.236, sz * 0.044], [-0.05, 0.262, sz * 0.05], [-0.046, 0.284, sz * 0.04]], 3)
+    tube(m, beam, along([0.005, 0.0043, 0.0036, 0.0028, 0.0014], 3), 7, M.paint, () => ANTLER)
+    for (const [k, dx, dy, dz] of [[1, -0.024, 0.008, 0.002], [5, -0.022, 0.014, 0.008], [9, -0.018, 0.02, -0.002]] as const) {
+      const b = beam[k]
+      const tine = curve([b, [b[0] + dx * 0.5, b[1] + dy * 0.4 + 0.004, b[2] + sz * dz * 0.5], [b[0] + dx, b[1] + dy + 0.006, b[2] + sz * dz]], 2)
+      tube(m, tine, along([0.0032, 0.0024, 0.001], 2), 6, M.paint, () => ANTLER)
+    }
+    // legs: front with a knee, hind with a hock; dark hooves
+    const fl = curve([[-0.042, 0.088, sz * 0.013], [-0.045, 0.05, sz * 0.013], [-0.044, 0.02, sz * 0.012], [-0.043, 0.003, sz * 0.012]], 3)
+    tube(m, fl, along([0.012, 0.0062, 0.0045, 0.005], 3), 9, M.paint, (_, p) => (p[1] < 0.012 ? HOOF : coat(0.25)))
+    const hl = curve([[0.042, 0.094, sz * 0.014], [0.05, 0.066, sz * 0.014], [0.058, 0.044, sz * 0.013], [0.05, 0.02, sz * 0.012], [0.047, 0.003, sz * 0.012]], 3)
+    tube(m, hl, along([0.017, 0.011, 0.006, 0.0045, 0.005], 3), 9, M.paint, (_, p) => (p[1] < 0.012 ? HOOF : coat(0.25)))
+  }
+  tube(m, curve([[0.068, 0.114, 0], [0.078, 0.106, 0], [0.082, 0.096, 0]], 2), along([0.007, 0.006, 0.003], 2), 8, M.paint, () => coat(0.6))
+  smoothNormals(m, from)
+  return from
+}
+
+/** A snow-capped boulder half sunk in the snow. */
+function boulder(m: Mesh, at: V3, s: number, seed: number) {
+  const r = rng(seed)
+  const f = m.count
+  rbox(m, [s, s * 0.62, s * 0.8], s * 0.3, M.rock, [0.3, 0.3, 0.32], { seg: 6, disp: (p) => s * 0.12 * (fbm(p[0] * 22 + seed, p[2] * 22 + p[1] * 9) - 0.5), rot: rotY(r() * 6.28), at: [at[0], at[1] + s * 0.12, at[2]] })
+  rbox(m, [s * 0.86, s * 0.22, s * 0.66], s * 0.1, M.snow, SNOW, { seg: 5, disp: lumpy(s * 0.05, 40), rot: rotY(r() * 6.28), at: [at[0], at[1] + s * 0.44, at[2]] })
+  return f
+}
+
+export function grove(grains: number): Scene {
+  const m = new Mesh()
+  const lights: SceneLight[] = []
+  const h: Height = (x, z) => {
+    const r = Math.hypot(x, z)
+    return GROUND_Y + 0.02 * (1 - (r / 0.8) ** 2) + 0.035 * Math.exp(-(x * x + (z + 0.08) ** 2) / 0.08) + 0.035 * (fbm(x * 2.6 + 3.1, z * 2.6 + 8.4) - 0.5) + 0.06 * Math.max(0, (r - 0.6) / 0.2) ** 2
+  }
+  ground(m, h, 0, 0.15, 5)
+
+  // the wood behind: snow-laden firs, building from the sides inward
+  const wood: [number, number, number, number][] = [
+    [-0.42, -0.42, 0.52, 0.13], [0.44, -0.4, 0.48, 0.125], [-0.12, -0.62, 0.42, 0.11], [0.2, -0.6, 0.44, 0.115],
+    [-0.62, -0.08, 0.36, 0.1], [0.63, -0.1, 0.38, 0.1], [-0.5, 0.36, 0.24, 0.075], [0.56, 0.32, 0.2, 0.065],
+  ]
+  wood.forEach(([x, z, H, R], i) =>
+    fir(m, { at: [x, h(x, z) - 0.02, z], height: H, radius: R, tiers: Math.round(6 + 10 * H), seed: 201 + i, snowy: 0.65, density: 0.38, k0: 0.2 + 0.03 * i, k1: 0.5 + 0.03 * i }),
+  )
+
+  // rocks and a fallen log at the front left
+  for (const [x, z, s, sd] of [[-0.36, 0.3, 0.075, 211], [-0.27, 0.4, 0.05, 212], [0.5, 0.06, 0.06, 213]] as const) {
+    const f = boulder(m, [x, h(x, z) - 0.02, z], s, sd)
+    m.keys(f, 0.15, 0.26, 0.02, sd)
+  }
+  {
+    const f = m.count
+    const L = 0.22, R = 0.021
+    lathe(m, [[0, L / 2 + 0.001], [R * 0.85, L / 2 + 0.001], [R, L / 2 - 0.002], [R * 1.05, 0], [R, -L / 2 + 0.002], [R * 0.85, -L / 2 - 0.001], [0, -L / 2 - 0.001]], 14, M.wood, (i) => (i === 0 || i === 6 ? [0.42, 0.3, 0.18] : BARK))
+    lathe(m, [[0.006, 0.02], [0.0075, 0], [0.006, -0.02]], 8, M.wood, BARK, { rot: rotZ(1.2), at: [R * 0.9, 0.03, 0] })
+    rbox(m, [0.03, 0.01, L * 0.86], 0.0048, M.snow, SNOW, { seg: 6, disp: lumpy(0.0025, 80), at: [0, R * 0.92, 0] })
+    m.xform(f, compose(rotX(Math.PI / 2), rotY(0.9)), [-0.22, h(-0.22, 0.18) + R * 0.55 - 0.012, 0.18])
+    m.keys(f, 0.2, 0.3, 0.02, 214)
+  }
+
+  // the stag, watching the tree
+  {
+    const S = 1.35
+    const f = deer(m)
+    const at: V3 = [0.29, h(0.29, 0.2) - 0.004, 0.2]
+    m.xform(f, (v) => rotY(0.28)([v[0] * S, v[1] * S, v[2] * S]), at)
+    m.keys(f, 0.3, 0.55, 0.02, 215)
+  }
+
+  // the tree: tall, snow on its lower boughs, apples, and candles that light last
+  fir(m, { at: [0, h(0, -0.08) - 0.02, -0.08], height: 0.8, radius: 0.22, tiers: 14, seed: 221, snowy: 0.3, k0: 0.52, k1: 0.9, decorate: { lights, bulb: [1, 0.7, 0.36], candles: true, power: 1.4, star: [1, 0.86, 0.5] } })
+
+  for (let i = 0; i < m.count; i++) {
+    const o = i * STRIDE
+    if (m.v[o + 9] === M.flame) m.v[o + 10] = Math.max(m.v[o + 10], 0.9)
+  }
+  bakeAO(m)
+  return { id: "grove", mesh: m, lights, targets: sampleTargets(m, grains, 91) }
+}
+
 export function buildScene(id: SceneId, grains: number): Scene {
   switch (id) {
+    case "village":
+      return village(grains)
+    case "grove":
+      return grove(grains)
     default:
       return cottage(grains)
   }
 }
 
-const LIGHT_MATS = new Set<number>([M.bulb, M.star, M.window, M.lamp])
+const LIGHT_MATS = new Set<number>([M.bulb, M.star, M.window, M.lamp, M.flame])
 
 /**
  * Grain targets on the miniature, area weighted. Light-giving parts take

@@ -261,7 +261,7 @@ void main() {
     rough = 0.45; f0 = 0.04;
   } else if (m == 5) {
     float fl = 0.85 + 0.15 * vnoise3(vL * 30.0 + uTime * 0.3);
-    emit = vec3(1.0, 0.5, 0.17) * 1.5 * fl * uLightsOn;
+    emit = vCol * vec3(1.0, 0.8, 0.567) * 1.5 * fl * uLightsOn;
     alb *= 0.2;
   } else if (m == 6) {
     alb *= 0.6 + 0.8 * vnoise3(vL * 210.0);
@@ -288,6 +288,10 @@ void main() {
     emit = vCol * 3.5 * uLightsOn;
   } else if (m == 16) {
     rough = 0.4; f0 = 0.04;
+  } else if (m == 17) {
+    float fl = 0.75 + 0.4 * vnoise3(vec3(vL.xz * 37.0, uTime * 4.0));
+    emit = vCol * 4.6 * fl * uLightsOn;
+    alb *= 0.1;
   }
 
   // light

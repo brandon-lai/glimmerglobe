@@ -6,13 +6,13 @@ const SCENES: Record<SceneId, { name: string; alt: string }> = {
     name: "Cottage",
     alt: "A snowy cottage with lit windows and a fir tree hung with lights, while snow falls slowly around it.",
   },
-  lighthouse: {
-    name: "Lighthouse",
-    alt: "A lighthouse on a snowy rock, its lamp turning over a frozen sea, while snow falls slowly around it.",
+  village: {
+    name: "Village",
+    alt: "A white church with a tall steeple, lit stained-glass windows and a glowing belfry, among small lit houses, gas lamps and a lit tree, while snow falls slowly around them.",
   },
   grove: {
     name: "Grove",
-    alt: "Snowy firs around a frozen pond under green northern lights, while snow falls slowly around them.",
+    alt: "A tall fir lit with candles in a snowy wood, where a deer stands watching, while snow falls slowly around them.",
   },
 }
 const IDS = Object.keys(SCENES) as SceneId[]
@@ -93,8 +93,12 @@ function run(engine: Engine) {
     engine.shake(strength)
   }
 
+  let pending: SceneId | null = null
   function choose(id: SceneId) {
-    if (!ready) return
+    if (!ready) {
+      pending = id
+      return
+    }
     if (reduce) crossFade(() => engine.setScene(id))
     else engine.setScene(id)
   }
@@ -182,6 +186,7 @@ function run(engine: Engine) {
     .init()
     .then(() => {
       ready = true
+      if (pending) choose(pending)
       if (!document.hidden) engine.start()
       // build the other scenes once the first is underway
       setTimeout(() => IDS.forEach((id) => engine.ensureScene(id)), reduce ? 0 : 6000)

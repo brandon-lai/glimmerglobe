@@ -158,6 +158,7 @@ export class Engine {
   handoff = Infinity
   private readyAt = 0
   frozen: number | null = null
+  private want: SceneId = "cottage"
   phase: Phase = "arriving"
   private running = false
   private raf = 0
@@ -421,13 +422,19 @@ export class Engine {
     if (this.samples < 0) this.samples = msSamples(gl, this.tier.msaa)
     this.msT = msTarget(gl, W, H, this.samples)
     this.intT = target(gl, W, H, { depth: !this.msT })
-    this.extT = target(gl, W, H, { depth: !this.msT })
+    this.extT = target(gl, W, H, { depth: !this.extMS() })
     this.hdrT = target(gl, W, H)
     this.dofT = target(gl, Math.ceil(W / 2), Math.ceil(H / 2))
     this.bloom = []
     for (let i = 0; i < BLOOM_LEVELS; i++) this.bloom.push(target(gl, Math.max(1, Math.ceil(W / 2 ** (i + 1))), Math.max(1, Math.ceil(H / 2 ** (i + 1)))))
   }
   dprCap = 2
+
+  /** The room and the base are soft and partly out of focus, so at a high pixel ratio they
+   * need no multisampling; skipping it there saves several milliseconds a frame. */
+  private extMS() {
+    return this.dpr < 1.5 ? this.msT : undefined
+  }
 
   // ---------------------------------------------------------------- timeline
 
@@ -468,9 +475,28 @@ export class Engine {
 
   /** Change scene: the light lifts and settles as the next one. */
   async setScene(id: SceneId) {
+    this.want = id
     if (id === this.current) return
     const sg = await this.ensureScene(id)
-    const t = this.time()
+    let t = this.time()
+    if (this.want !== id || id === this.current) return
+    if (!this.reduce && !this.canPlay(t) && this.frozen === null) {
+      if (t < SHOW.pour - 0.05) {
+        // nothing has poured yet, so the light pours into the new scene instead
+        this.current = id
+        this.grains.pour(sg.targets, SHOW.pour, SHOW.pourLen, SHOW.build, SHOW.fill)
+        this.uploadGrains()
+        this.ivs.clear()
+        this.ivs.set(id, [{ r: SHOW.build, fill: SHOW.fill, d: 1e9 }])
+        this.dirty = true
+        this.hooks.scene?.(id)
+        return
+      }
+      // the first light is already falling: let it land, then whirl
+      await new Promise((r) => setTimeout(r, (SHOW.pour + 0.45 - t) * 1000))
+      t = this.time()
+      if (this.want !== id || id === this.current) return
+    }
     if (this.reduce || !this.canPlay(t)) {
       this.current = id
       this.grains.settle(sg.targets)
@@ -626,7 +652,9 @@ export class Engine {
         if (l.power <= 0) continue
         const on = onFactor(iv, l.on, l.pos, sg.hr, t)
         if (on <= 0.001) continue
-        const pw = l.power * on * k.sceneLight
+        // candlelight breathes: two slow sines per flame, out of step with each other and with their neighbours
+        const fl = l.flicker ? 1 - l.flicker * (0.5 + 0.25 * Math.sin(t * 7.3 + l.pos[0] * 41) + 0.25 * Math.sin(t * 11.7 + l.pos[2] * 53)) : 1
+        const pw = l.power * on * k.sceneLight * fl
         L.push({ pos: toWorld(l.pos), col: l.col, p: pw })
         glowSum = [glowSum[0] + l.col[0] * pw, glowSum[1] + l.col[1] * pw, glowSum[2] + l.col[2] * pw]
       }
@@ -807,7 +835,8 @@ export class Engine {
 
     // 3. outside: the table and the room, then the turned base
     const et = this.extT!
-    gl.bindFramebuffer(gl.FRAMEBUFFER, ms ? ms.fb : et.fb)
+    const ems = this.extMS()
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ems ? ems.fb : et.fb)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     gl.depthFunc(gl.ALWAYS)
     p = this.p.bg
@@ -822,7 +851,7 @@ export class Engine {
     gl.bindVertexArray(this.base.vao)
     gl.drawElements(gl.TRIANGLES, this.base.count, gl.UNSIGNED_INT, 0)
     gl.disable(gl.DEPTH_TEST)
-    if (ms) resolveMS(gl, ms, et)
+    if (ems) resolveMS(gl, ems, et)
 
     // 4. the glass, composited over both
     bind(5, et.tex)
