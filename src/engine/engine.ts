@@ -99,6 +99,8 @@ export class Engine {
     room: 0.42,
     bg: 0.55,
     bgLift: 0.18,
+    bgBlur: 0.016,
+    bgLod: 1.5,
     grainSize: 0.0042,
     /** total light of every grain in flight at full glow, in the scene lights' units */
     grainPower: 2.4,
@@ -379,7 +381,7 @@ export class Engine {
 
   private prerenderBg() {
     const gl = this.gl
-    this.bgT = target(gl, 512, 256)
+    this.bgT ??= target(gl, 512, 256)
     gl.bindTexture(gl.TEXTURE_2D, this.bgT.tex)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.bgT.fb)
@@ -390,7 +392,7 @@ export class Engine {
     gl.useProgram(p.prog)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.envTex)
-    setU(gl, p, { uEnv: 0, uRoom: 1, uSH: ENV_SH, uRad: 0.045, uLod: 3 })
+    setU(gl, p, { uEnv: 0, uRoom: 1, uSH: ENV_SH, uRad: this.k.bgBlur, uLod: this.k.bgLod })
     gl.bindVertexArray(this.empty)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }

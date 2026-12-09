@@ -171,10 +171,10 @@ They span glass, metal, wood, light and granular matter. The photographed object
 | brass-400 | 0.82 0.11 82 | #e8bd6d | primary: the Shake button, caret, accent colour |
 | brass-500 | 0.75 0.12 78 | #d7a44d | text selection |
 
-**Contrast.** Measured on the rendered page at 1440 and 390 px wide, with zero failures:
+**Contrast.** Measured on the rendered page at 1440 and 390 px wide (and 768 px on the canvas), with zero failures:
 - On solid fills (`contrast.mjs`): the lowest pair is idle scene names, umber-300 on umber-900, at **9.27:1**. Shake is 11.25:1 and the selected scene 12.90:1. The 404 page's lowest is 9.88:1.
-- On the canvas, which `contrast.mjs` cannot read: I rendered the show with the header text hidden at ten moments from 0.6 s to 30 s, and compared the text colour with the brightest pixel under each text box. The lowest is the hint, umber-300, at **6.84:1**, 3 s into the show at 1440 px. The wordmark never drops below 12.03:1.
-- Without WebGL, the wordmark over the still is at least 12.19:1.
+- On the canvas, which `contrast.mjs` cannot read: I rendered the show with the header text hidden at ten moments from 0.6 s to 30 s, and compared the text colour with the brightest pixel under each text box. The lowest is the hint, umber-300, at **6.78:1**, 3 s into the show at 1440 px. The wordmark never drops below 12.25:1.
+- Without WebGL, the wordmark over the still is at least 12.41:1.
 
 **Scene colours** are materials in `src/engine/scenes.ts`, not page tokens, because only the shaders read them: red and blue clapboard, white church siding, slate, two fir greens, snow with a blue shadow, brass, walnut, candle wax, and one warm grain colour (1.0, 0.6, 0.28) that every scene shares. Bulbs and windows are warm white; the church's stained glass is the only saturated light.
 

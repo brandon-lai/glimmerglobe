@@ -61,7 +61,7 @@ I collected photos of real snow globes to compare against (they are not in the r
 - **A turned walnut base** with a brass collar, a seal where the glass meets it, a tight crease where its foot meets the table, and a soft shadow around it.
 - **A real table to focus on.** It's a flat-sawn walnut board with its grain running away from the camera: rings that arch, stripes of different strength, and pores. The grain is sharp at the foot of the base and softens as it goes away in front and behind, so the plane of focus shows. Detail finer than a pixel fades to its average, so the grain never shimmers.
 - **Light from inside** spilling on to the base and the table, plus caustics: the globe focuses the room's key light into a bright patch on the table.
-- **A camera with depth of field**, so the room behind and the front of the table fall softly out of focus.
+- **A camera with depth of field**, so the room behind and the front of the table fall softly out of focus. The room is blurred by about 3°, roughly what an f/2.8 macro lens does at this distance, so the stockings, books and tree lights that the water shows upside down also show behind the globe as soft red and amber shapes.
 - **Tight bloom.** Only the brightest points bloom, and only a little, because a haze over everything hides the glass.
 
 ### Whimsy from behaviour
@@ -99,7 +99,7 @@ On a simulated slow 4G phone, the mote of light starts moving at 0.95 s, before 
 - **Text alternative:** the globe is a labelled group described by one sentence for the scene, and a polite live region announces each scene change.
 - **Reduced motion:** no arrival, fill, whirl or spin. The resting scene is drawn once with the snow still. Shake cross-fades to a new still arrangement of the snow, and a scene change cross-fades too. The hint stops offering a flick.
 - **No WebGL2:** a still picture of the resting cottage, with a portrait version for tall screens so a phone shows the whole globe. Only visitors without WebGL2 download it.
-- **Contrast:** every text pair passes. The lowest is the hint over the canvas, at 6.84:1, measured on the actual frames under it across the whole show. See DESIGN.md for the method.
+- **Contrast:** every text pair passes. The lowest is the hint over the canvas, at 6.78:1, measured on the actual frames under it across the whole show. See DESIGN.md for the method.
 
 ### Out of scope
 
