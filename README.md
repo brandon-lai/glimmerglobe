@@ -18,7 +18,7 @@ This is Brandon's brief, word for word:
 2. **It fills.** Grains of light pour in from the top, swirl through the water and land on the miniature from the ground up. Each surface takes its colour as the light reaches it, so you watch the scene being built by the light. Then the windows, lamps and bulbs come on.
 3. **It rests.** Snow keeps falling slowly through the water. The scene's lights light the snow, the glass, the base and the table.
 4. **You play with it.** Drag to turn it; the water lags behind the glass, so the scene swings and settles. Shake it, and everything whirls up and settles again.
-5. **You change scene.** The light lifts off the old scene and settles as the new one.
+5. **You change scene.** The light lifts off the old scene, and while it whirls the globe comes round to the new scene's best side, where it settles. A plain shake keeps whatever angle you left it at.
 
 | Control | What it does |
 | --- | --- |
@@ -63,6 +63,8 @@ I collected photos of real snow globes to compare against (they are not in the r
 - **Light from inside** spilling on to the base and the table, plus caustics: the globe focuses the room's key light into a bright patch on the table.
 - **A camera with depth of field**, so the room behind and the front of the table fall softly out of focus. The room is blurred by about 3°, roughly what an f/2.8 macro lens does at this distance, so the stockings, books and tree lights that the water shows upside down also show behind the globe as soft red and amber shapes.
 - **Tight bloom.** Only the brightest points bloom, and only a little, because a haze over everything hides the glass.
+- **Snow that lies like snow.** The snow heaped against the glass is drawn as loose flakes, warmer where the windows light it and darker down towards the collar, and the ground inside rises into a soft, rounded drift with no straight edges.
+- **One unbroken rim.** The top edge of the glass is a continuous highlight that fades out, not a line of dashes.
 
 ### Whimsy from behaviour
 
@@ -71,7 +73,7 @@ The arrival, the pour, the swaying water and the whirl carry the whimsy. There i
 ### Three scenes, clearly different
 
 - **Cottage** (the default): a low, wide red cottage with warm lit windows and a chimney, beside a fir hung with warm lights and glass baubles.
-- **Village**: a tall white church steeple among small blue, ochre and red houses, lit by many small windows, gas lamps by a pond, and the one saturated light in the set, the church's stained glass.
+- **Village**: a tall white church with a snowy steeple among small blue, ochre and red houses, lit by many small windows and the one saturated light in the set, the church's stained glass. In front of it, a frozen pond holds a mirror image of the windows, the red door, the lanterns along its bank and the two skaters on it. The spire carries snow on its ridges and catches the light along its edges, so it reads against the dark room from every side.
 - **Grove**: a single tall fir lit with candles in a dark snowy wood, with a deer standing in the snow.
 
 ### Design
@@ -84,7 +86,7 @@ Two tiers, picked from the device:
 - **Phones** (a coarse pointer and a small screen): 18,000 grains, 700 snowflakes, a pixel ratio of at most 1.75 and a 512 px shadow map.
 - **Everything else**: 48,000 grains, 1,300 snowflakes, a pixel ratio of at most 2 and a 1024 px shadow map.
 
-If frames keep running over about 20 ms, a governor lowers the pixel ratio a quarter step at a time. The room, table and base are soft and partly out of focus, so at a pixel ratio of 1.5 or more they are drawn without multisampling; that saves several milliseconds a frame for no visible loss. Scenes are built in a worker, so the main thread never stalls on geometry. The frame loop stops while the tab is hidden.
+If frames keep running over about 20 ms, a governor lowers the pixel ratio a quarter step at a time. The room, table and base are soft and partly out of focus, so at a pixel ratio of 1.5 or more they are drawn without multisampling; that saves several milliseconds a frame for no visible loss. The miniature is multisampled, but only inside the glass's own box on screen, worked out from the sphere's outline each time the canvas changes size; at 1440×900 and a pixel ratio of 2 that one change takes about 5 ms off the busiest frames. The pond's mirror draws the scene a second time, held by a stencil to the ice and by a scissor to the ice's box on screen, which keeps it to about 0.2 ms. Scenes are built in a worker, so the main thread never stalls on geometry. The frame loop stops while the tab is hidden.
 
 **Measured** on this M3 Pro, in Chrome on the real GPU, against the live site and the same build served locally. Each run lasted 20 s and covered the arrival, the fill and a shake.
 - **Desktop**, at 1440×900 with a pixel ratio of 2: median frame 16.7 ms and 95th percentile 16.7 to 16.8 ms in every run, on every scene, for a steady 60 fps. In 12 runs of the final build, the worst frame was 16.8 ms in 8. Three dropped a single frame (33 ms) about 6 s after the shake, and one took 50 ms over a frame at start-up.

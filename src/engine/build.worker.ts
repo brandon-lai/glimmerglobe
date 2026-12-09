@@ -3,7 +3,7 @@ import { GROUND_Y, baseMesh } from "./globe"
 import { buildLens } from "./lens"
 import type { V3 } from "./math"
 import { STRIDE } from "./mesh"
-import { type SceneId, type SceneLight, buildScene } from "./scenes"
+import { type Pond, type SceneId, type SceneLight, buildScene } from "./scenes"
 
 export type BuildRequest =
   | { kind: "scene"; scene: SceneId; grains: number }
@@ -20,6 +20,7 @@ export interface BuiltScene extends BuiltMesh {
   lights: SceneLight[]
   targets: Float32Array
   hr: [number, number]
+  pond?: Pond
 }
 
 // Everything heavy happens here so the arrival never stutters.
@@ -34,7 +35,7 @@ self.onmessage = (e: MessageEvent<{ id: number; req: BuildRequest }>) => {
     const idx = new Uint32Array(s.mesh.idx)
     let hi = -Infinity
     for (let i = 1; i < v.length; i += STRIDE) hi = Math.max(hi, v[i])
-    const out: BuiltScene = { id: s.id, v, idx, lights: s.lights, targets: s.targets, hr: [GROUND_Y - 0.06, hi] }
+    const out: BuiltScene = { id: s.id, v, idx, lights: s.lights, targets: s.targets, hr: [GROUND_Y - 0.06, hi], pond: s.pond }
     reply(out, [v.buffer, idx.buffer, s.targets.buffer])
   } else if (req.kind === "lens") {
     const lut = buildLens(req.D)

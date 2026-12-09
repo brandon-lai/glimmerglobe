@@ -3,10 +3,11 @@ import type { BuildRequest, BuiltMesh, BuiltScene } from "./build.worker"
 import { ENV_HI, ENV_KEY_DIR, ENV_KEY_POWER, ENV_LO, ENV_SH } from "./envdata"
 import { type GL, type MSTarget, type MeshGL, type Pending, type Program, type Target, type UVal, compile, depthTarget, finish, freeMS, freeTarget, meshVAO, msSamples, msTarget, ready, resolveMS, setU, target, texture } from "./gl"
 import { Grains, type HR, type Interval, onFactor } from "./grains"
+import { R, RI } from "./globe"
 import { LENS_NR, LENS_NT } from "./lens"
 import { type M4, type V3, clamp, invert, lookAt, mix, mul, perspective, rng, smoothstep } from "./math"
 import { LAYOUT } from "./mesh"
-import type { SceneId } from "./scenes"
+import type { Pond, SceneId } from "./scenes"
 import * as S from "./shaders"
 
 export type Phase = "arriving" | "filling" | "resting" | "whirling"
@@ -30,6 +31,7 @@ interface SceneGL {
   lights: BuiltScene["lights"]
   targets: Float32Array
   hr: HR
+  pond?: Pond
 }
 
 export interface Tier {
@@ -128,12 +130,15 @@ export class Engine {
   private bgT!: Target
   private lensTex: WebGLTexture
   private lensD = 0
+  private lensLut: Float32Array | null = null
   private caustic: WebGLTexture
   private shadowT: Target
   private intT?: Target
   private extT?: Target
-  /** multisampled stand-in for intT and extT while drawing geometry; absent where the device has none */
+  /** multisampled stand-in for intT while drawing geometry; absent where the device has none */
   private msT?: MSTarget
+  /** the same for the room and the base, where the pixel ratio is low enough to want it */
+  private msE?: MSTarget
   private samples = -1
   private hdrT?: Target
   private dofT?: Target
@@ -157,6 +162,10 @@ export class Engine {
   private cam = { eye: [0, 0, 6] as V3, target: [0, 0, 0] as V3, fov: 0.4, d: 6 }
   private VP: M4 = new Float32Array(16)
   private invVP: M4 = new Float32Array(16)
+  /** the water is drawn only inside the glass's box on screen: x, y, w, h in drawing-buffer pixels */
+  private iR: [number, number, number, number] = [0, 0, 1, 1]
+  /** VP carried into that box */
+  private VPi: M4 = new Float32Array(16)
   private SVP: M4 = new Float32Array(16)
 
   yaw = BEST_YAW.cottage
@@ -238,6 +247,7 @@ export class Engine {
       up: [S.FULL_VS, S.UP_FS],
       dof: [S.FULL_VS, S.DOF_FS],
       final: [S.FULL_VS, S.FINAL_FS],
+      far: [S.FAR_VS, S.FAR_FS],
     }
     const pend: Record<string, Pending> = {}
     for (const k in P) pend[k] = compile(gl, P[k][0], P[k][1], k)
@@ -310,7 +320,7 @@ export class Engine {
     let b = this.building.get(id)
     if (!b) {
       b = this.call<BuiltScene>({ kind: "scene", scene: id, grains: this.tier.grains }).then((s) => {
-        const sg: SceneGL = { id, mesh: meshVAO(this.gl, s.v, LAYOUT, s.idx), lights: s.lights, targets: s.targets, hr: s.hr }
+        const sg: SceneGL = { id, mesh: meshVAO(this.gl, s.v, LAYOUT, s.idx), lights: s.lights, targets: s.targets, hr: s.hr, pond: s.pond }
         this.scenes.set(id, sg)
         return sg
       })
@@ -328,6 +338,7 @@ export class Engine {
     const gl = this.gl
     gl.bindTexture(gl.TEXTURE_2D, this.lensTex)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, LENS_NR, LENS_NT, 0, gl.RG, gl.FLOAT, lut)
+    this.lensLut = lut
     this.dirty = true
   }
 
@@ -420,7 +431,18 @@ export class Engine {
     this.invVP = invert(this.VP)
     if (this.p) this.requestLens()
     this.dirty = true
-    if (W === this.W && H === this.H && this.intT) return
+    const iR = this.glassBox(W, H)
+    const S = new Float32Array(16)
+    S[0] = W / iR[2]
+    S[5] = H / iR[3]
+    S[10] = 1
+    S[15] = 1
+    S[12] = (W - 2 * iR[0] - iR[2]) / iR[2]
+    S[13] = (H - 2 * iR[1] - iR[3]) / iR[3]
+    this.VPi = mul(S, this.VP)
+    const same = W === this.W && H === this.H && this.intT && iR.every((v, i) => v === this.iR[i])
+    this.iR = iR
+    if (same) return
     this.W = W
     this.H = H
     this.dpr = dpr
@@ -429,10 +451,12 @@ export class Engine {
     const gl = this.gl
     for (const t of [this.intT, this.extT, this.hdrT, this.dofT, ...this.bloom]) freeTarget(gl, t)
     freeMS(gl, this.msT)
+    freeMS(gl, this.msE)
     if (this.samples < 0) this.samples = msSamples(gl, this.tier.msaa)
-    this.msT = msTarget(gl, W, H, this.samples)
-    this.intT = target(gl, W, H, { depth: !this.msT })
-    this.extT = target(gl, W, H, { depth: !this.extMS() })
+    this.msT = msTarget(gl, iR[2], iR[3], this.samples)
+    this.intT = target(gl, iR[2], iR[3], { stencil: !this.msT })
+    this.msE = this.msT && dpr < 1.5 ? msTarget(gl, W, H, this.samples) : undefined
+    this.extT = target(gl, W, H, { depth: !this.msE })
     this.hdrT = target(gl, W, H)
     this.dofT = target(gl, Math.ceil(W / 2), Math.ceil(H / 2))
     this.bloom = []
@@ -440,10 +464,139 @@ export class Engine {
   }
   dprCap = 2
 
+  /**
+   * The glass's outline on screen, with a margin. Everything inside the water is drawn through the lens,
+   * so it all lands within this box; the rest of the screen needs no multisampled interior, which at a
+   * pixel ratio of 2 cost more than the whole miniature.
+   */
+  private glassBox(W: number, H: number): [number, number, number, number] {
+    const e = this.cam.eye
+    const D = Math.hypot(e[0], e[1], e[2])
+    const z: V3 = [e[0] / D, e[1] / D, e[2] / D]
+    // two directions across the line of sight
+    const a: V3 = Math.abs(z[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]
+    const ux: V3 = [a[1] * z[2] - a[2] * z[1], a[2] * z[0] - a[0] * z[2], a[0] * z[1] - a[1] * z[0]]
+    const ul = Math.hypot(ux[0], ux[1], ux[2])
+    const u: V3 = [ux[0] / ul, ux[1] / ul, ux[2] / ul]
+    const v: V3 = [z[1] * u[2] - z[2] * u[1], z[2] * u[0] - z[0] * u[2], z[0] * u[1] - z[1] * u[0]]
+    // the circle where sight lines graze the outer sphere
+    const off = (R * R) / D, rad = R * Math.sqrt(Math.max(0, 1 - (R * R) / (D * D)))
+    const M = this.VP
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (let i = 0; i < 96; i++) {
+      const t = (i / 96) * 2 * Math.PI, c = Math.cos(t) * rad, s = Math.sin(t) * rad
+      const P = [z[0] * off + u[0] * c + v[0] * s, z[1] * off + u[1] * c + v[1] * s, z[2] * off + u[2] * c + v[2] * s]
+      const w = M[3] * P[0] + M[7] * P[1] + M[11] * P[2] + M[15]
+      const x = ((M[0] * P[0] + M[4] * P[1] + M[8] * P[2] + M[12]) / w * 0.5 + 0.5) * W
+      const y = ((M[1] * P[0] + M[5] * P[1] + M[9] * P[2] + M[13]) / w * 0.5 + 0.5) * H
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y)
+    }
+    const m = Math.ceil(0.02 * H) + 8
+    const X0 = clamp(Math.floor(x0) - m, 0, W - 1), Y0 = clamp(Math.floor(y0) - m, 0, H - 1)
+    const X1 = clamp(Math.ceil(x1) + m, X0 + 1, W), Y1 = clamp(Math.ceil(y1) + m, Y0 + 1, H)
+    return [X0, Y0, X1 - X0, Y1 - Y0]
+  }
+
   /** The room and the base are soft and partly out of focus, so at a high pixel ratio they
    * need no multisampling; skipping it there saves several milliseconds a frame. */
   private extMS() {
-    return this.dpr < 1.5 ? this.msT : undefined
+    return this.msE
+  }
+
+  /**
+   * A frozen pond as a true mirror: the ground and its bank, then the ice marks the stencil where it
+   * shows; there the depth goes back to the far plane, the whole scene but the ice is drawn again turned
+   * upside down about the ice, and the ice blends over it by its Fresnel. Everything else comes after.
+   */
+  private drawPond(mesh: MeshGL, pond: Pond, p: Program) {
+    const gl = this.gl
+    const I = 4
+    const ice = mesh.count - pond.start
+    gl.drawElements(gl.TRIANGLES, pond.groundEnd, gl.UNSIGNED_INT, 0)
+    // the reflection is the whole scene again, so it is held to the ice's own box on screen; drawn
+    // unbounded, its rasterising alone pushed the busiest frames of a shake past 16.7 ms
+    const box = this.pondBox(pond)
+    if (box) {
+      gl.enable(gl.SCISSOR_TEST)
+      gl.scissor(box[0], box[1], box[2], box[3])
+    }
+    gl.enable(gl.STENCIL_TEST)
+    gl.stencilFunc(gl.ALWAYS, 1, 0xff)
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE)
+    gl.depthMask(false)
+    setU(gl, p, { uMode: 1, uIceY: pond.y })
+    gl.drawElements(gl.TRIANGLES, ice, gl.UNSIGNED_INT, pond.start * I)
+    gl.stencilFunc(gl.EQUAL, 1, 0xff)
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
+    gl.depthMask(true)
+    gl.depthFunc(gl.ALWAYS)
+    gl.colorMask(false, false, false, false)
+    gl.useProgram(this.p.far.prog)
+    gl.bindVertexArray(this.empty)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.colorMask(true, true, true, true)
+    gl.depthFunc(gl.LESS)
+    gl.useProgram(p.prog)
+    gl.bindVertexArray(mesh.vao)
+    setU(gl, p, { uMode: 2 })
+    gl.drawElements(gl.TRIANGLES, pond.start, gl.UNSIGNED_INT, 0)
+    setU(gl, p, { uMode: 3 })
+    gl.depthFunc(gl.ALWAYS)
+    gl.enable(gl.BLEND)
+    gl.blendFuncSeparate(gl.ONE, gl.SRC_ALPHA, gl.ZERO, gl.ONE)
+    gl.drawElements(gl.TRIANGLES, ice, gl.UNSIGNED_INT, pond.start * I)
+    gl.disable(gl.BLEND)
+    gl.depthFunc(gl.LESS)
+    gl.disable(gl.STENCIL_TEST)
+    gl.disable(gl.SCISSOR_TEST)
+    setU(gl, p, { uMode: 0 })
+    gl.drawElements(gl.TRIANGLES, pond.start - pond.groundEnd, gl.UNSIGNED_INT, pond.groundEnd * I)
+  }
+
+  /** Where a point in the water shows on the interior target, through the glass and the water: lensMap in the shaders. */
+  private lensPoint(P: V3): [number, number] | null {
+    const lut = this.lensLut
+    if (!lut) return null
+    const e = this.cam.eye
+    const D = Math.hypot(e[0], e[1], e[2])
+    const ez: V3 = [e[0] / D, e[1] / D, e[2] / D]
+    const z = P[0] * ez[0] + P[1] * ez[1] + P[2] * ez[2]
+    const pp: V3 = [P[0] - z * ez[0], P[1] - z * ez[1], P[2] - z * ez[2]]
+    const r = Math.hypot(pp[0], pp[1], pp[2])
+    const u: V3 = r > 1e-6 ? [pp[0] / r, pp[1] / r, pp[2] / r] : [1, 0, 0]
+    const x = clamp(Math.hypot(P[0], P[1], P[2]) / RI, 0, 1) * (LENS_NR - 1)
+    const y = (Math.atan2(r, z) / Math.PI) * (LENS_NT - 1)
+    const i0 = clamp(Math.floor(x), 0, LENS_NR - 2), j0 = clamp(Math.floor(y), 0, LENS_NT - 2)
+    const fx = x - i0, fy = y - j0
+    const at = (i: number, j: number, c: number) => lut[(j * LENS_NR + i) * 2 + c]
+    const L = [0, 1].map((c) => mix(mix(at(i0, j0, c), at(i0 + 1, j0, c), fx), mix(at(i0, j0 + 1, c), at(i0 + 1, j0 + 1, c), fx), fy))
+    const sn = Math.sin(L[0]), cs = Math.cos(L[0])
+    const d: V3 = [R * (sn * u[0] + cs * ez[0]) - e[0], R * (sn * u[1] + cs * ez[1]) - e[1], R * (sn * u[2] + cs * ez[2]) - e[2]]
+    const ds = Math.hypot(d[0], d[1], d[2])
+    const f = (ds + L[1]) / ds
+    const Q: V3 = [e[0] + d[0] * f, e[1] + d[1] * f, e[2] + d[2] * f]
+    const M = this.VP
+    const w = M[3] * Q[0] + M[7] * Q[1] + M[11] * Q[2] + M[15]
+    return [((M[0] * Q[0] + M[4] * Q[1] + M[8] * Q[2] + M[12]) / w * 0.5 + 0.5) * this.W, ((M[1] * Q[0] + M[5] * Q[1] + M[9] * Q[2] + M[13]) / w * 0.5 + 0.5) * this.H]
+  }
+
+  /** The ice's box on the interior target (x, y, w, h, within glassBox), or null before the lens is known. */
+  private pondBox(pond: Pond): [number, number, number, number] | null {
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw)
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (let i = 0; i < pond.outline.length; i += 2) {
+      const lx = pond.outline[i], lz = pond.outline[i + 1]
+      const q = this.lensPoint([c * lx + s * lz, pond.y, -s * lx + c * lz])
+      if (!q) return null
+      x0 = Math.min(x0, q[0])
+      x1 = Math.max(x1, q[0])
+      y0 = Math.min(y0, q[1])
+      y1 = Math.max(y1, q[1])
+    }
+    const [ox, oy, w, h] = this.iR
+    const X0 = clamp(Math.floor(x0) - 3 - ox, 0, w), Y0 = clamp(Math.floor(y0) - 3 - oy, 0, h)
+    const X1 = clamp(Math.ceil(x1) + 3 - ox, 0, w), Y1 = clamp(Math.ceil(y1) + 3 - oy, 0, h)
+    return [X0, Y0, Math.max(0, X1 - X0), Math.max(0, Y1 - Y0)]
   }
 
   // ---------------------------------------------------------------- timeline
@@ -775,6 +928,7 @@ export class Engine {
       uRing: ring,
       uWeave: weave,
       uRes: [W, H],
+      uIntR: [this.iR[0] / W, this.iR[1] / H, this.iR[2] / W, this.iR[3] / H],
       uBgLift: k.bgLift,
       uFocus: this.cam.d + k.focus,
       uEnv: 0,
@@ -845,17 +999,22 @@ export class Engine {
     const it = this.intT!
     const ms = this.msT
     gl.bindFramebuffer(gl.FRAMEBUFFER, ms ? ms.fb : it.fb)
-    gl.viewport(0, 0, W, H)
+    gl.viewport(0, 0, it.w, it.h)
+    // the water's own box: projection and pixel size carried into it
+    const Ui = { uVP: this.VPi, uPx: [2 / it.w, 2 / it.h] }
     gl.clearColor(0, 0, 0, 0)
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT)
     if (weave > 0.3) {
       p = this.p.mesh
       gl.useProgram(p.prog)
       setU(gl, p, U)
-      for (const sg of visible) {
-        setU(gl, p, { uIv: ivU(sg.id), uHR: sg.hr })
+      setU(gl, p, Ui)
+      // a scene with a pond goes first, so its ice can clear the depth under itself for the reflection
+      for (const sg of [...visible].sort((a, b) => Number(!!b.pond) - Number(!!a.pond))) {
+        setU(gl, p, { uIv: ivU(sg.id), uHR: sg.hr, uMode: 0 })
         gl.bindVertexArray(sg.mesh.vao)
-        gl.drawElements(gl.TRIANGLES, sg.mesh.count, gl.UNSIGNED_INT, 0)
+        if (sg.pond) this.drawPond(sg.mesh, sg.pond, p)
+        else gl.drawElements(gl.TRIANGLES, sg.mesh.count, gl.UNSIGNED_INT, 0)
       }
       gl.depthMask(false)
       gl.enable(gl.BLEND)
@@ -864,6 +1023,7 @@ export class Engine {
         gl.useProgram(p.prog)
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
         setU(gl, p, U)
+        setU(gl, p, Ui)
         setU(gl, p, { uSize: k.flakeSize * pxPerUnit, uAmount: flakes, uKick: this.kicks, uSwirl0: this.swirl0, uFlakeDof: [this.cam.d + k.focus, k.aperture * H] })
         gl.bindVertexArray(this.flakeVAO)
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.tier.flakes)
@@ -872,6 +1032,7 @@ export class Engine {
       gl.useProgram(p.prog)
       gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE)
       setU(gl, p, U)
+      setU(gl, p, Ui)
       setU(gl, p, { uSize: Math.max(1.2, k.grainSize * pxPerUnit) })
       gl.bindVertexArray(this.grainVAO)
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, g.n)
@@ -884,6 +1045,7 @@ export class Engine {
     const et = this.extT!
     const ems = this.extMS()
     gl.bindFramebuffer(gl.FRAMEBUFFER, ems ? ems.fb : et.fb)
+    gl.viewport(0, 0, W, H)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     gl.depthFunc(gl.ALWAYS)
     p = this.p.bg

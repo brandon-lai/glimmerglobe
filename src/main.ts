@@ -8,7 +8,7 @@ const SCENES: Record<SceneId, { name: string; alt: string }> = {
   },
   village: {
     name: "Village",
-    alt: "A white church with a tall steeple, lit stained-glass windows and a glowing belfry, among small lit houses, gas lamps and a lit tree, while snow falls slowly around them.",
+    alt: "A white church with a snowy steeple, lit stained-glass windows and a glowing belfry, beside a frozen pond with two skaters, among small lit houses, lanterns, gas lamps and a lit tree, while snow falls slowly around them.",
   },
   grove: {
     name: "Grove",

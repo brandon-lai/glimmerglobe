@@ -92,7 +92,7 @@ export function texture(gl: GL, w: number, h: number, internal: number, format: 
   return t
 }
 
-export function target(gl: GL, w: number, h: number, opts: { float?: boolean; depth?: boolean; filter?: number; rg?: boolean } = {}): Target {
+export function target(gl: GL, w: number, h: number, opts: { float?: boolean; depth?: boolean; stencil?: boolean; filter?: number; rg?: boolean } = {}): Target {
   const internal = opts.rg ? gl.RG16F : opts.float === false ? gl.RGBA8 : gl.RGBA16F
   const format = opts.rg ? gl.RG : gl.RGBA
   const type = opts.float === false ? gl.UNSIGNED_BYTE : gl.HALF_FLOAT
@@ -101,7 +101,10 @@ export function target(gl: GL, w: number, h: number, opts: { float?: boolean; de
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
   let depth: WebGLTexture | undefined
-  if (opts.depth) {
+  if (opts.stencil) {
+    depth = texture(gl, w, h, gl.DEPTH24_STENCIL8, gl.DEPTH_STENCIL, gl.UNSIGNED_INT_24_8, gl.NEAREST)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, depth, 0)
+  } else if (opts.depth) {
     depth = texture(gl, w, h, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0)
   }
@@ -128,7 +131,7 @@ export function freeTarget(gl: GL, t: Target | undefined) {
   if (t.depth && t.depth !== t.tex) gl.deleteTexture(t.depth)
 }
 
-/** A multisampled half-float colour and depth pair, resolved into a texture target with blit(). */
+/** A multisampled half-float colour and depth-stencil pair, resolved into a texture target with blit(). */
 export interface MSTarget {
   fb: WebGLFramebuffer
   color: WebGLRenderbuffer
@@ -155,8 +158,8 @@ export function msTarget(gl: GL, w: number, h: number, samples: number): MSTarge
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color)
   const depth = gl.createRenderbuffer()!
   gl.bindRenderbuffer(gl.RENDERBUFFER, depth)
-  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h)
-  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth)
+  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH24_STENCIL8, w, h)
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, depth)
   const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
   gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   gl.bindRenderbuffer(gl.RENDERBUFFER, null)
@@ -175,13 +178,13 @@ export function freeMS(gl: GL, t: MSTarget | undefined) {
   gl.deleteRenderbuffer(t.depth)
 }
 
-/** Resolves the multisampled colour into dst; depth is thrown away. */
+/** Resolves the multisampled colour into dst; depth and stencil are thrown away. */
 export function resolveMS(gl: GL, ms: MSTarget, dst: Target) {
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms.fb)
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dst.fb)
   gl.blitFramebuffer(0, 0, ms.w, ms.h, 0, 0, dst.w, dst.h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms.fb)
-  gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
+  gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_STENCIL_ATTACHMENT])
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
 }

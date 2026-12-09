@@ -140,6 +140,9 @@ flat out int vMat;
 out float vKey;
 out float vAO;
 out float vSub;
+// 2 draws the scene upside down in a pond's ice; it is still lit where it really stands
+uniform int uMode;
+uniform float uIceY;
 void main() {
   vec3 P = uC + uRot * aPos;
   vW = P;
@@ -150,7 +153,9 @@ void main() {
   vKey = aKey;
   vAO = aAO;
   vSub = aSub;
-  gl_Position = uVP * vec4(lensMap(P), 1.0);
+  vec3 Q = aPos;
+  if (uMode == 2) Q.y = 2.0 * uIceY - Q.y;
+  gl_Position = uVP * vec4(lensMap(uC + uRot * Q), 1.0);
 }
 `
 
@@ -163,6 +168,10 @@ uniform highp sampler2DShadow uShadow;
 uniform mat4 uSVP;
 uniform float uLightsOn;
 uniform mat3 uRot;
+uniform vec3 uC;
+// a pond's passes: 0 plain, 1 the ice marking where it shows, 2 its reflection, 3 the ice over it
+uniform int uMode;
+uniform float uIceY;
 in vec3 vW;
 in vec3 vN;
 in vec3 vCol;
@@ -213,9 +222,25 @@ vec4 flakeCells(vec2 p, float per, out vec2 off) {
 void main() {
   vec2 rv = reveal(vL, vKey);
   if (rv.x < 0.5) discard;
+  bool mirror = uMode == 2;
+  // what lies under the ice is never in its reflection
+  if (mirror && vL.y < uIceY) discard;
+  vec3 eye = uEye;
+  if (mirror) {
+    vec3 el = transpose(uRot) * (uEye - uC);
+    el.y = 2.0 * uIceY - el.y;
+    eye = uC + uRot * el;
+  }
+  if (uMode == 1) {
+    // where nothing stands behind the pond it shows the room overhead, until the reflection covers it
+    vec3 Vi = normalize(uEye - vW);
+    o = vec4(envL(reflect(-Vi, uRot * vec3(0.0, 1.0, 0.0)), 2.5) * 0.9, 1.0);
+    return;
+  }
   vec3 N = normalize(vN);
-  // needles are lit as a volume of foliage, so their normals are not flipped per side
-  if (!gl_FrontFacing && vMat != 6) N = -N;
+  // needles are lit as a volume of foliage, so their normals are not flipped per side; and a mirror
+  // turns every triangle over
+  if (gl_FrontFacing == mirror && vMat != 6) N = -N;
   if (vMat == 0) {
     const float e = 0.0012;
     float h0 = snowH(vL);
@@ -244,9 +269,9 @@ void main() {
     pile = mix(1.0, mix(mix(0.4, 0.72, nb), 1.0, na) * clamp(1.0 + 0.42 * edge, 0.72, 1.2), packed);
     N = normalize(N + uRot * tilt * 0.6 * packed);
   }
-  vec3 V = normalize(uEye - vW);
+  vec3 V = normalize(eye - vW);
   vec3 alb = vCol;
-  float rough = 0.85, f0 = 0.03, metal = 0.0, sparkle = 0.0;
+  float rough = 0.85, f0 = 0.03, metal = 0.0, sparkle = 0.0, frost = 0.0;
   vec3 emit = vec3(0.0);
   int m = vMat;
   if (m == 0) {
@@ -301,6 +326,13 @@ void main() {
     float fl = 0.75 + 0.4 * vnoise3(vec3(vL.xz * 37.0, uTime * 4.0));
     emit = vCol * 4.6 * fl * uLightsOn;
     alb *= 0.1;
+  } else if (m == 18) {
+    // black ice, frosted along the shore and in faint drifts where snow has blown across it
+    float e = vSub + 0.07 * (vnoise3(vL * 40.0) - 0.5);
+    frost = max(smoothstep(0.88, 1.0, e), 0.3 * smoothstep(0.6, 0.9, vnoise3(vL * vec3(11.0, 1.0, 6.0) + 4.0)));
+    alb = mix(vec3(0.05, 0.075, 0.1) * vCol, vec3(0.82, 0.86, 0.92), frost);
+    rough = mix(0.05, 0.5, frost);
+    f0 = 0.02;
   }
 
   // light
@@ -345,6 +377,14 @@ void main() {
     if (packed > 0.0) sss += lc / (d2 + 0.05) * exp(-1.5 * sqrt(d2));
   }
   float nv = max(dot(N, V), 0.0);
+  if (m == 18) {
+    // the reflection is already drawn under the ice; the ice blends over it, its Fresnel deciding how much shows
+    float Fr = (0.5 + 0.3 * pow(1.0 - nv, 4.0)) * (1.0 - frost);
+    vec3 c = alb * diff * (1.0 - Fr) + spec * 0.6;
+    c += vec3(1.0, 0.6, 0.26) * rv.y * 0.3;
+    o = vec4(c, Fr);
+    return;
+  }
   // needles are thin and matte: no grazing mirror, which drew the core cone's outline
   vec3 F = F0 + (1.0 - F0) * pow(1.0 - nv, 5.0) * (m == 6 ? 0.1 : 1.0);
   vec3 R = reflect(-V, N);
@@ -649,6 +689,18 @@ void main() {
 }
 `
 
+/** A screen triangle on the far plane: under a pond's stencil it sets the depth back, so its reflection can draw. */
+export const FAR_VS = /* glsl */ `
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(p * 2.0 - 1.0, 0.99999, 1.0);
+}
+`
+export const FAR_FS = /* glsl */ `
+layout(location = 0) out vec4 o;
+void main() { o = vec4(0.0); }
+`
+
 /** Disc blur of the room for the out-of-focus background; run once. */
 export const BOKEH_FS = /* glsl */ `
 ${COMMON}
@@ -937,6 +989,7 @@ export const GLASS_FS = /* glsl */ `
 ${EXTERIOR}
 uniform sampler2D uExt;     // exterior colour, a = signed blur
 uniform sampler2D uInt;     // interior colour, a = coverage
+uniform vec4 uIntR;         // where the interior target sits on screen: x, y, w, h in screen uv
 uniform sampler2D uBg;      // the room as the page draws it
 uniform float uBgLift;
 uniform mat4 uInvVP;
@@ -1039,7 +1092,7 @@ void main() {
   vec2 h2 = sph(P1, t1, R_IN);
   vec3 col;
   vec3 tint = vec3(0.93, 0.97, 0.95);
-  vec4 inner = texture(uInt, vUv);
+  vec4 inner = texture(uInt, (vUv - uIntR.xy) / uIntR.zw);
   if (h2.x > 0.0) {
     vec3 P2 = P1 + t1 * h2.x;
     vec3 n2 = (P2 - uC) / R_IN;
@@ -1088,7 +1141,7 @@ void main() {
         vec4 cc = uVP * vec4(uC, 1.0);
         vec2 cuv = cc.xy / cc.w * 0.5 + 0.5;
         float km = 0.9 - (kb - 0.9) * 1.3;
-        vec4 im = textureLod(uInt, cuv + (vUv - cuv) * (km / max(kb, 1e-3)), 0.0);
+        vec4 im = textureLod(uInt, (cuv + (vUv - cuv) * (km / max(kb, 1e-3)) - uIntR.xy) / uIntR.zw, 0.0);
         through = mix(through, im.rgb + behind * (1.0 - im.a), Fx);
       }
     }
