@@ -988,8 +988,13 @@ void main() {
   float py = P1.y - uC.y - (COLLAR_Y + 0.004);
   cover *= clamp(py / max(fwidth(py), 1e-5) + 0.5, 0.0, 1.0);
   vec3 r1 = reflect(rd, n1);
-  // the mirrored room is filtered by how fast the reflection sweeps across this pixel (163 texels per radian)
-  float lodR = clamp(log2(max(length(fwidth(r1)) * 163.0, 1.0)), 0.0, 7.0);
+  // The mirrored room is filtered by how fast the reflection sweeps across this pixel (163 texels per
+  // radian). That rate is worked out from the pixel's size at the globe rather than from fwidth(r1):
+  // r1 turns fastest at the silhouette, where a 2x2 quad half on and half off the glass gave each quad
+  // its own blur and drew the edge as a row of dashes.
+  float pxW = length(fwidth(cl));
+  float c1 = max(dot(-rd, n1), 0.0);
+  float lodR = clamp(log2(max(2.0 * pxW / max(c1, 0.03) * 163.0, 1.0)), 0.0, 7.0);
   // The camera is always above the collar, so the base never stands in front of the glass.
   if (cover <= 0.0 || t1h < 0.0) { o = ext; return; }
   // the water's image of the room shrinks fastest toward the rim, so it is filtered harder there
@@ -1011,7 +1016,6 @@ void main() {
   float thread = exp(-pow(abs(u - kn) / turns * 150.0, 2.0)) * exp(-max(front - sN, 0.0) * 7.0) * step(sN, front);
   thread *= 1.0 - smoothstep(0.92, 1.0, uWeave);
 
-  float c1 = max(dot(-rd, n1), 0.0);
   float F1 = fresnel(c1, 0.04);
   vec3 refl = outside(P1, r1, lodR);
   // reflections of the table and the warm room are strongest low on the globe

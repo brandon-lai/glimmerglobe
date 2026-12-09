@@ -63,6 +63,12 @@ export const SHOW = {
   changeFill: 6.5,
 }
 
+/**
+ * The side each scene is built to be met from, as a globe yaw. A new scene turns round to it while
+ * its light is whirling; a shake keeps whatever side the visitor turned to.
+ */
+const BEST_YAW: Record<SceneId, number> = { cottage: 0.35, village: -0.45, grove: 0.8 }
+
 const KEY_COL: V3 = [1.0, 0.86, 0.7]
 const GRAIN_COL: V3 = [1.0, 0.6, 0.28]
 const BLOOM_LEVELS = 5
@@ -153,8 +159,10 @@ export class Engine {
   private invVP: M4 = new Float32Array(16)
   private SVP: M4 = new Float32Array(16)
 
-  yaw = 0.35
+  yaw = BEST_YAW.cottage
   yawVel = 0
+  /** a turn the globe makes by itself, in show time, to bring a new scene round to its best side */
+  private turn: { from: number; by: number; t0: number; t1: number } | null = null
   lag = 0
   private lagVel = 0
   handoff = Infinity
@@ -490,6 +498,7 @@ export class Engine {
         this.uploadGrains()
         this.ivs.clear()
         this.ivs.set(id, [{ r: SHOW.build, fill: SHOW.fill, d: 1e9 }])
+        this.face(id, t, t + 1.6)
         this.dirty = true
         this.hooks.scene?.(id)
         return
@@ -505,12 +514,42 @@ export class Engine {
       this.uploadGrains()
       this.ivs.clear()
       this.ivs.set(id, [{ r: this.reduce ? -1e6 : t, fill: this.reduce ? 0 : 0.01, d: 1e9 }])
+      this.face(id, t, t + 1.5)
       this.dirty = true
       this.hooks.scene?.(id)
       return
     }
     this.event(t, id, SHOW.changeDelay, SHOW.changeFill, 1)
+    // the globe comes round to the new scene's best side while its light is in the air
+    this.face(id, t + 0.25, t + SHOW.changeDelay - 0.2)
     this.hooks.scene?.(id)
+  }
+
+  /** the yaw a scene is best met from */
+  bestYaw(id: SceneId) {
+    return BEST_YAW[id]
+  }
+
+  /** Turns the shorter way round to a scene's best side between show times t0 and t1. */
+  private face(id: SceneId, t0: number, t1: number) {
+    const TAU = Math.PI * 2
+    let d = (BEST_YAW[id] - this.yaw) % TAU
+    if (d > Math.PI) d -= TAU
+    else if (d < -Math.PI) d += TAU
+    this.turn = null
+    if (Math.abs(d) < 0.1) return
+    this.yawVel = 0
+    // without motion, or before there is anything to see, the new side is simply there
+    if (this.reduce || !Number.isFinite(t0)) {
+      this.yaw += d
+      return
+    }
+    this.turn = { from: this.yaw, by: d, t0, t1 }
+  }
+
+  /** The visitor has taken hold of the globe, so it stops turning by itself. */
+  hold() {
+    this.turn = null
   }
 
   private event(E: number, next: SceneId, delay: number, fill: number, strength: number) {
@@ -577,8 +616,14 @@ export class Engine {
     const dt = Math.min(0.05, (now - this.lastNow) / 1000)
     this.lastNow = now
     // turning: inertia, and the water lagging behind the glass
-    const moving = Math.abs(this.yawVel) > 1e-4 || Math.abs(this.lag) > 1e-4 || Math.abs(this.lagVel) > 1e-4
-    if (!this.dragging) {
+    if (this.turn && (this.dragging || this.yawVel !== 0)) this.turn = null
+    const tr = this.turn
+    const moving = tr !== null || Math.abs(this.yawVel) > 1e-4 || Math.abs(this.lag) > 1e-4 || Math.abs(this.lagVel) > 1e-4
+    if (tr) {
+      const u = smoothstep(tr.t0, tr.t1, this.time(now))
+      this.turnBy(tr.from + tr.by * u - this.yaw)
+      if (u >= 1) this.turn = null
+    } else if (!this.dragging) {
       this.yaw += this.yawVel * dt
       this.yawVel *= Math.exp(-dt * 3.2)
       if (Math.abs(this.yawVel) < 1e-4) this.yawVel = 0

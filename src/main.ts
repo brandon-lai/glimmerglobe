@@ -109,6 +109,7 @@ function run(engine: Engine) {
 
   // one step of turn, from an arrow key or a tap on either side
   function step(dir: number) {
+    engine.hold()
     if (reduce) engine.turnBy(dir * 0.26)
     else engine.yawVel = Math.max(-3, Math.min(3, engine.yawVel + dir * 1.1))
   }
@@ -190,6 +191,7 @@ function run(engine: Engine) {
     }
     engine.dragging = true
     engine.yawVel = 0
+    engine.hold()
   })
   stage.addEventListener("pointermove", (e) => {
     if (!drag || e.pointerId !== drag.id) return
