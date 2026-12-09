@@ -198,7 +198,7 @@ A full-bleed stage fills the window and never scrolls.
 
 ## Elevation & Depth
 
-Only the scene picker and the Shake button float, each with a 1px light ring at 10% over `border: 1px solid transparent` and one soft drop shadow tinted with umber. Everything else gets its depth from the render: refraction, the room reflected in the glass, contact shadow under the base, light from inside spilling on to the table, and a camera with depth of field.
+Only the scene picker and the Shake button float, each with a 1px light ring at 10% over `border: 1px solid transparent` and one soft drop shadow tinted with umber. Everything else gets its depth from the render: refraction, the room reflected in the glass and seen upside down through the water, contact shadow under the base, light from inside spilling on to the table, and a camera with depth of field.
 
 ## Shapes
 

@@ -569,16 +569,34 @@ void main() {
     vec3 dl = uLights[i * 2].xyz - P;
     light += uLights[i * 2 + 1].rgb / (dot(dl, dl) + 0.002) * 0.7;
   }
-  // flat chips tumble, so each one catches the light and loses it again
+  // flat chips tumble, so each one catches the light and loses it again; one in three is glossy enough
+  // to flash for an instant as it turns square to the light
   float tumble = abs(sin(t * aG.z + aG.x * 5.0));
-  vColF = light * (0.35 + 0.75 * tumble * tumble);
+  float glossy = step(0.67, fract(aG.x * 13.7));
+  vColF = light * (0.35 + 0.75 * tumble * tumble + glossy * 1.6 * pow(tumble, 90.0));
   vec4 c = uVP * vec4(lensMap(P), 1.0);
   float px = uSize * aG.y;
   float rpx = max(px, uFlakeDof.y * abs(c.w - uFlakeDof.x) / c.w);
   vA *= px * px / (rpx * rpx);
   float spin = aG.x * 6.2832 + t * aG.z * 0.45;
   vShape = vec4(cos(spin), sin(spin), 0.28 + 0.72 * abs(cos(t * aG.z * 0.8 + aG.x * 7.0)), px / rpx);
-  c.xy += q * rpx * uPx * c.w;
+  // The water squeezes everything toward the rim radially but hardly around it, so a chip near the rim
+  // is drawn flattened along the radius by the lens's own local stretch.
+  vec3 ez = normalize(uEye - uC);
+  vec3 w = P - uC;
+  vec3 perp = w - dot(w, ez) * ez;
+  float pr = length(perp);
+  vec3 ur = pr > 1e-4 ? perp / pr : vec3(1.0, 0.0, 0.0);
+  vec4 cr = uVP * vec4(lensMap(P - ur * 0.03), 1.0);
+  vec4 ct = uVP * vec4(lensMap(P + cross(ez, ur) * 0.03), 1.0);
+  vec2 s0 = c.xy / c.w / uPx;
+  vec2 dr = s0 - cr.xy / cr.w / uPx;
+  float lr = length(dr);
+  float squash = clamp(lr / max(length(ct.xy / ct.w / uPx - s0), 1e-4), 0.3, 1.0);
+  vec2 ar = lr > 1e-4 ? dr / lr : vec2(1.0, 0.0);
+  vec2 off = q * rpx;
+  off += ar * dot(off, ar) * (squash - 1.0);
+  c.xy += off * uPx * c.w;
   gl_Position = c;
   vQ = q;
 }
@@ -686,11 +704,16 @@ vec3 globeLight(vec3 p, vec3 n) {
   }
   return acc;
 }
-// grained is false where the table is seen only through the water, where its figure would alias
-vec3 shadeTable(vec3 p, vec3 V, bool grained) {
+// grained below 1 is the table seen through the water: the lens shrinks it, so the fine figure would
+// alias and only the broad figure shows, fading out toward the rim
+vec3 shadeTable(vec3 p, vec3 V, float grained) {
   vec3 n = vec3(0.0, 1.0, 0.0);
   vec2 g = p.xz * vec2(1.0, 7.0);
-  float grain = grained ? vnoise2(g * 2.5 + vnoise2(g * 0.6) * 3.0) * 0.6 + vnoise2(g * 9.0) * 0.4 : 0.5;
+  float grain = 0.5;
+  if (grained > 0.0) {
+    float fine = grained >= 1.0 ? vnoise2(g * 9.0) : 0.5;
+    grain = mix(0.5, vnoise2(g * 2.5 + vnoise2(g * 0.6) * 3.0) * 0.6 + fine * 0.4, grained);
+  }
   vec3 alb = mix(vec3(0.05, 0.026, 0.014), vec3(0.11, 0.058, 0.03), grain);
   float dc = length(p.xz - uC.xz);
   float ao = mix(0.18, 1.0, smoothstep(0.96, 1.5, dc)) * mix(0.75, 1.0, smoothstep(1.0, 2.6, dc));
@@ -754,7 +777,7 @@ void main() {
   // the far edge of the table is well behind the focus, so it melts into the room
   float e = t > 0.0 ? smoothstep(TABLE_BACK - 0.9, TABLE_BACK + 0.7, p.z - uC.z) : 0.0;
   if (e > 0.0) {
-    o = vec4(mix(room, shadeTable(p, -rd, true), e), e * sOf(t));
+    o = vec4(mix(room, shadeTable(p, -rd, 1.0), e), e * sOf(t));
     vec4 cp = uVP * vec4(p, 1.0);
     gl_FragDepth = clamp(cp.z / cp.w * 0.5 + 0.5, 0.0, 1.0);
   } else {
@@ -813,7 +836,7 @@ void main() {
   if (R.y < 0.0) {
     float tt = (TABLE_Y + uC.y - vW.y) / R.y;
     vec3 q = vW + R * tt;
-    if (q.z - uC.z > TABLE_BACK) envR = shadeTable(q, -R, true);
+    if (q.z - uC.z > TABLE_BACK) envR = shadeTable(q, -R, 1.0);
   }
   vec3 spill = globeLight(vW, N);
   // walnut turned from a face-grain block: its growth rings are wide cylinders lying across the block, so
@@ -877,6 +900,7 @@ uniform sampler2D uInt;     // interior colour, a = coverage
 uniform sampler2D uBg;      // the room as the page draws it
 uniform float uBgLift;
 uniform mat4 uInvVP;
+uniform mat4 uVP;
 uniform mat3 uRot;
 uniform float uWeave;       // 0..1 arrival of the glass
 uniform float uTime;
@@ -893,7 +917,7 @@ vec2 sph(vec3 ro, vec3 rd, float r) {
   return vec2(-b - h, -b + h);
 }
 // where a ray that has left the globe meets the table; past the table's edge it sees the sky colour given
-vec3 tableOr(vec3 p, vec3 d, vec3 sky, bool lit) {
+vec3 tableOr(vec3 p, vec3 d, vec3 sky, bool lit, float grain) {
   float t = d.y < 0.0 ? (TABLE_Y + uC.y - p.y) / d.y : -1.0;
   if (t <= 0.0) return sky;
   vec3 q = p + d * t;
@@ -903,7 +927,7 @@ vec3 tableOr(vec3 p, vec3 d, vec3 sky, bool lit) {
   vec3 c;
   // the base hides the table under the globe
   if (rq < 1.0) c = vec3(0.05, 0.028, 0.016) * (shIrr(normalize(vec3(q.x - uC.x, 0.4, q.z - uC.z))) + uGlow);
-  else if (lit) c = shadeTable(q, -d, false);
+  else if (lit) c = shadeTable(q, -d, grain);
   else {
     vec2 g = q.xz * vec2(1.0, 7.0);
     vec3 alb = mix(vec3(0.05, 0.026, 0.014), vec3(0.11, 0.058, 0.03), vnoise2(g * 2.5) * 0.6 + 0.2);
@@ -912,11 +936,14 @@ vec3 tableOr(vec3 p, vec3 d, vec3 sky, bool lit) {
   return mix(sky, c, e);
 }
 // a faint reflection: the room's own light, and the table without its key light
-vec3 outside(vec3 p, vec3 d, float lod) { return tableOr(p, d, envL(d, lod), false); }
-// what the water shows through the back of the globe: the lit table and the room exactly as they are drawn
-// around it, turned upside down by the lens
-vec3 backdrop(vec3 p, vec3 d) {
-  return tableOr(p, d, bicubic(uBg, equirect(normalize(d + vec3(0.0, uBgLift, 0.0)))) * uRoom, true);
+vec3 outside(vec3 p, vec3 d, float lod) { return tableOr(p, d, envL(d, lod), false, 0.0); }
+// What the water shows through the back of the globe: the lit table and the room, turned upside down by
+// the lens. The water ball focuses the room about a radius behind the glass, close to where the camera
+// is focused, so the room comes through sharp (lod >= 0) while around the globe it is out of focus.
+vec3 backdrop(vec3 p, vec3 d, float lod, float grain) {
+  vec3 dl = normalize(d + vec3(0.0, uBgLift, 0.0));
+  vec3 sky = lod < 0.0 ? bicubic(uBg, equirect(dl)) * uRoom : envL(dl, lod);
+  return tableOr(p, d, sky, true, grain);
 }
 
 void main() {
@@ -942,6 +969,10 @@ void main() {
   float lodR = clamp(log2(max(length(fwidth(r1)) * 163.0, 1.0)), 0.0, 7.0);
   // The camera is always above the collar, so the base never stands in front of the glass.
   if (cover <= 0.0 || t1h < 0.0) { o = ext; return; }
+  // the water's image of the room shrinks fastest toward the rim, so it is filtered harder there
+  float kb = clamp(dp / R_OUT, 0.0, 1.0);
+  float lodW = 0.6 + 3.4 * smoothstep(0.55, 0.98, kb);
+  float grainW = 0.85 * (1.0 - smoothstep(0.45, 0.85, kb));
 
   // arrival: the glass is spun up from the collar in a rising helix
   vec3 lp = transpose(uRot) * (P1 - uC);
@@ -990,7 +1021,7 @@ void main() {
         float cw = abs(t2.y);
         float Fw = cw < 0.66 ? 1.0 : fresnel(cw, 0.02);
         dir = reflect(t2, vec3(0.0, -1.0, 0.0));
-        behind = (outside(Pw, vec3(dir.x, -abs(dir.y), dir.z), 3.0) * 0.5 + uGlow * 0.25) * Fw + backdrop(Pw, t2) * (1.0 - Fw);
+        behind = (outside(Pw, vec3(dir.x, -abs(dir.y), dir.z), 3.0) * 0.5 + uGlow * 0.25) * Fw + backdrop(Pw, t2, lodW, grainW) * (1.0 - Fw);
       } else {
         vec3 n3 = (P3 - uC) / R_IN;
         vec3 t3 = refract(dir, -n3, water ? N_WATER / N_GLASS : 1.0 / N_GLASS);
@@ -1000,11 +1031,24 @@ void main() {
         vec3 t4 = refract(t3, -(P4 - uC) / R_OUT, N_GLASS);
         if (dot(t4, t4) < 0.5) t4 = t3;
         // the water is a ball lens: the lit table and the room behind the globe come through it upside down
-        behind = backdrop(P4, t4) * tint * 0.9;
+        behind = backdrop(P4, t4, lodW, grainW) * tint * 0.9;
         if (P3.y - uC.y < COLLAR_Y + 0.02) behind = vec3(0.03, 0.02, 0.012) + uGlow * 0.15;
       }
     }
     vec3 through = inner.rgb + behind * (1.0 - inner.a);
+    // Near the rim the light reaches the back of the glass at a grazing angle and much of it is reflected
+    // back in, so a squeezed mirror copy of what lies just inside the rim hugs the edge.
+    if (water) {
+      float cx = sqrt(max(1.0 - kb * kb, 0.0));
+      float Fx = (0.04 + 0.96 * pow(1.0 - cx, 5.0)) * smoothstep(0.88, 0.93, kb);
+      if (Fx > 0.002) {
+        vec4 cc = uVP * vec4(uC, 1.0);
+        vec2 cuv = cc.xy / cc.w * 0.5 + 0.5;
+        float km = 0.9 - (kb - 0.9) * 1.3;
+        vec4 im = textureLod(uInt, cuv + (vUv - cuv) * (km / max(kb, 1e-3)), 0.0);
+        through = mix(through, im.rgb + behind * (1.0 - im.a), Fx);
+      }
+    }
     // the inside of the glass mirrors the lit water near the rim
     vec3 innerRefl = uGlow * 0.5 + outside(P2, reflect(t1, n2), 2.0) * 0.4;
     col = mix(through, innerRefl, F2) * tint;
@@ -1015,7 +1059,7 @@ void main() {
     vec3 n3 = (P3 - uC) / R_OUT;
     vec3 t3 = refract(t1, -n3, N_GLASS);
     if (dot(t3, t3) < 0.5) t3 = reflect(t1, -n3);
-    col = backdrop(P3, t3) * tint * tint * 0.9 + uGlow * 0.08;
+    col = backdrop(P3, t3, -1.0, 0.0) * tint * tint * 0.9 + uGlow * 0.08;
   }
   col = col * (1.0 - F1) + refl * F1;
   // the key light glints twice: once off the outer surface and once off the inner

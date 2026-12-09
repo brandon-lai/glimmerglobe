@@ -57,7 +57,7 @@ So the grains land on a finely modelled miniature and light it as they settle, a
 
 I collected photos of real snow globes to compare against (they are not in the repo) and noted what made them real. The page has each of these:
 - **Thick glass** with an inner and an outer surface, reflecting a real room (a CC0 Christmas studio HDRI) with a bright Fresnel edge all the way round.
-- **Water that bends and magnifies** the scene, so the miniature shifts and swells as you turn the globe.
+- **Water that bends and magnifies** the scene, so the miniature shifts and swells as you turn the globe. The water is a ball lens, so the room behind comes through it upside down and sharp while the same room around the globe is out of focus. Near the rim the light leaves the back of the glass at a grazing angle and much of it reflects back in, so a squeezed mirror copy of the contents hugs the edge, and snowflakes there are flattened along the radius.
 - **A turned walnut base** with a brass collar, a seal where the glass meets it, and a soft contact shadow on the table.
 - **Light from inside** spilling on to the base and the table, plus caustics: the globe focuses the room's key light into a bright patch on the table.
 - **A camera with depth of field**, so the room behind and the front of the table fall softly out of focus.
