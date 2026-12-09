@@ -327,11 +327,13 @@ void main() {
     emit = vCol * 4.6 * fl * uLightsOn;
     alb *= 0.1;
   } else if (m == 18) {
-    // black ice, frosted along the shore and in faint drifts where snow has blown across it
+    // black ice, frosted along the shore and scored with pale skate marks
     float e = vSub + 0.07 * (vnoise3(vL * 40.0) - 0.5);
-    frost = max(smoothstep(0.88, 1.0, e), 0.3 * smoothstep(0.6, 0.9, vnoise3(vL * vec3(11.0, 1.0, 6.0) + 4.0)));
+    float n = vnoise3(vL * vec3(14.0, 1.0, 14.0) + 4.0);
+    float marks = (1.0 - smoothstep(0.0, 0.025, abs(n - 0.5))) * smoothstep(0.95, 0.75, e);
+    frost = max(smoothstep(0.9, 1.0, e), 0.25 * marks);
     alb = mix(vec3(0.05, 0.075, 0.1) * vCol, vec3(0.82, 0.86, 0.92), frost);
-    rough = mix(0.05, 0.5, frost);
+    rough = mix(0.04, 0.5, frost);
     f0 = 0.02;
   }
 
@@ -378,8 +380,10 @@ void main() {
   }
   float nv = max(dot(N, V), 0.0);
   if (m == 18) {
-    // the reflection is already drawn under the ice; the ice blends over it, its Fresnel deciding how much shows
-    float Fr = (0.5 + 0.3 * pow(1.0 - nv, 4.0)) * (1.0 - frost);
+    // the reflection is already drawn under the ice; the ice blends over it, its Fresnel deciding how much
+    // shows. Seen as low as the pond is, ice gives back about a fifth: the snow and the church come back
+    // dim over the black, and only the windows and lamps come back bright
+    float Fr = (0.04 + 0.7 * pow(1.0 - nv, 5.0)) * (1.0 - frost);
     vec3 c = alb * diff * (1.0 - Fr) + spec * 0.6;
     c += vec3(1.0, 0.6, 0.26) * rv.y * 0.3;
     o = vec4(c, Fr);

@@ -73,7 +73,7 @@ The arrival, the pour, the swaying water and the whirl carry the whimsy. There i
 ### Three scenes, clearly different
 
 - **Cottage** (the default): a low, wide red cottage with warm lit windows and a chimney, beside a fir hung with warm lights and glass baubles.
-- **Village**: a tall white church with a snowy steeple among small blue, ochre and red houses, lit by many small windows and the one saturated light in the set, the church's stained glass. In front of it, a frozen pond holds a mirror image of the windows, the red door, the lanterns along its bank and the two skaters on it. The spire carries snow on its ridges and catches the light along its edges, so it reads against the dark room from every side.
+- **Village**: a tall white church with a snowy steeple among small blue, ochre and red houses, lit by many small windows and the one saturated light in the set, the church's stained glass. In front of it, a frozen pond of dark ice, frosted at the shore and scored with skate marks, holds a mirror image of the windows, the red door, the lanterns along its bank and the two skaters on it. The spire carries snow on its ridges and catches the light along its edges, so it reads against the dark room from every side.
 - **Grove**: a single tall fir lit with candles in a dark snowy wood, with a deer standing in the snow.
 
 ### Design

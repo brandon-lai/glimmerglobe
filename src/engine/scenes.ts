@@ -1060,7 +1060,7 @@ export function village(grains: number): Scene {
   // ellipse in that view's frame: u across the view, v towards the viewer.
   const cy = Math.cos(0.45), sy = Math.sin(0.45)
   const fromUV = (u: number, v: number): [number, number] => [cy * u + sy * v, -sy * u + cy * v]
-  const PU = -0.14, PV = 0.33, PA = 0.36, PB = 0.27
+  const PU = -0.14, PV = 0.28, PA = 0.36, PB = 0.31
   const pe = (x: number, z: number) => Math.hypot((cy * x - sy * z - PU) / PA, (sy * x + cy * z - PV) / PB)
   const rim = (e: number, a: number) => fromUV(PU + PA * e * Math.cos(a), PV + PB * e * Math.sin(a))
   let ICE_Y = 0
@@ -1118,7 +1118,7 @@ export function village(grains: number): Scene {
   {
     const f = m.count
     bench(m)
-    const [x, z] = fromUV(-0.15, -0.045)
+    const [x, z] = fromUV(-0.15, -0.08)
     m.xform(f, rotY(0.45), [x, h(x, z) - 0.004, z])
     m.keys(f, 0.2, 0.3, 0.02, 133)
   }
@@ -1126,7 +1126,7 @@ export function village(grains: number): Scene {
   // as the gas lamps do: a light beside a lantern would wash its glass out to cream
   {
     const f = m.count
-    const ps = [-138, -110, -70, -56].map((d) => rim(1.18, (d * Math.PI) / 180))
+    const ps = [-138, -110, -60, -44].map((d) => rim(1.18, (d * Math.PI) / 180))
     ps.forEach(([x, z], i) => lantern(m, [x, h(x, z) - 0.002, z], 0.45 + 0.3 * i))
     m.keys(f, 0.3, 0.36, 0.02, 137)
     for (const i of [1, 2]) {
@@ -1136,8 +1136,8 @@ export function village(grains: number): Scene {
   }
   // two skaters on the ice, gliding opposite ways and turned a little towards the front
   for (const [u, v, dir, o] of [
-    [-0.37, 0.42, 1, { coat: [0.45, 0.06, 0.05], scarf: [0.86, 0.8, 0.68], hat: [0.86, 0.8, 0.68], legs: [0.05, 0.05, 0.06], glide: 1, scale: 1.25 }],
-    [0.05, 0.27, -1, { coat: [0.06, 0.2, 0.13], scarf: [0.62, 0.07, 0.06], hat: [0.62, 0.07, 0.06], legs: [0.05, 0.06, 0.12], glide: 0.35, scale: 1.02 }],
+    [-0.37, 0.37, 1, { coat: [0.45, 0.06, 0.05], scarf: [0.86, 0.8, 0.68], hat: [0.86, 0.8, 0.68], legs: [0.05, 0.05, 0.06], glide: 1, scale: 1.45 }],
+    [0.03, 0.17, -1, { coat: [0.06, 0.2, 0.13], scarf: [0.62, 0.07, 0.06], hat: [0.62, 0.07, 0.06], legs: [0.05, 0.06, 0.12], glide: 0.35, scale: 1.25 }],
   ] as const) {
     const f = skater(m, { ...o, coat: [...o.coat], scarf: [...o.scarf], hat: [...o.hat], legs: [...o.legs] })
     const t = (25 * Math.PI) / 180
