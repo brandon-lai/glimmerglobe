@@ -75,39 +75,46 @@ function setKeys(m: Mesh, from: number, to: number, f: (p: V3, mat: number) => n
 
 // ---------- ground ----------
 /**
- * Snow floor out to the glass. Near the wall it rises into drifts whose top meets the glass along an
- * uneven line; below that a skirt pressed against the inner wall runs down into the base. Skirt
- * vertices carry their depth under that line, so the shader can soak light from above down into it.
+ * Snow floor out to the glass. Near the wall it rises into a low, soft drift whose top meets the glass
+ * along an uneven, lumpy line; below that a skirt pressed against the inner wall runs down into the
+ * base. Skirt vertices carry their depth under that line, so the shader can soak light from above down
+ * into it. `front` is the angle (atan2(x, z)) of a scene's best side, where the drift stays lowest so
+ * the floor in front of the scene can be seen over it.
  */
-function ground(m: Mesh, h: Height, k0: number, k1: number, seed = 3) {
+function ground(m: Mesh, h: Height, k0: number, k1: number, seed = 3, front?: number) {
   const from = m.count
-  const rings = 48
-  const segs = 160
-  const skirt = 9
+  const rings = 64
+  const segs = 256
+  const skirt = 10
   const pr = rng(seed)
-  const ph = [pr() * 6.283, pr() * 6.283, pr() * 6.283]
-  const drift = (a: number) => Math.max(0, 0.028 + 0.02 * Math.sin(2 * a + ph[0]) + 0.013 * Math.sin(5 * a + ph[1]) + 0.007 * Math.sin(11 * a + ph[2]))
+  const ph = [pr() * 6.283, pr() * 6.283, pr() * 6.283, pr() * 6.283, pr() * 40, pr() * 40]
+  const low = (a: number) => (front === undefined ? 1 : 1 - 0.7 * Math.exp(-((Math.atan2(Math.sin(a - front), Math.cos(a - front)) / 0.8) ** 2)))
+  const drift = (a: number) =>
+    low(a) * Math.max(0.006, 0.024 + 0.014 * Math.sin(2 * a + ph[0]) + 0.008 * Math.sin(5 * a + ph[1]) + 0.004 * Math.sin(11 * a + ph[2]) + 0.002 * Math.sin(23 * a + ph[3]))
+  // loose lumps in the drift, so it never reads as one flat plane or meets the glass along a ruled line
+  const lump = (x: number, z: number) => 0.012 * (fbm(x * 6 + ph[4], z * 6 + ph[5]) - 0.5)
   const rise = (f: number) => {
-    const t = clamp((f - 0.6) / 0.4, 0, 1)
+    const t = clamp((f - 0.7) / 0.3, 0, 1)
     return t * t * (3 - 2 * t)
+  }
+  const at = (a: number, r: number) => {
+    const x = Math.sin(a) * r, z = Math.cos(a) * r
+    return h(x, z) + (drift(a) + lump(x, z)) * rise(r / 0.84)
   }
   const edgeR = (a: number) => {
     let r = 0.8
-    for (let i = 0; i < 8; i++) {
-      const y = h(Math.sin(a) * r, Math.cos(a) * r) + drift(a)
-      r = Math.sqrt(Math.max(RI * RI - y * y, 0)) - 0.004
-    }
+    for (let i = 0; i < 8; i++) r = Math.sqrt(Math.max(RI * RI - at(a, r) ** 2, 0)) - 0.004
     return r
   }
   for (let i = 0; i <= rings + skirt; i++)
     for (let s = 0; s <= segs; s++) {
       const a = (s / segs) * Math.PI * 2
       const edge = edgeR(a)
-      const top = h(Math.sin(a) * edge, Math.cos(a) * edge) + drift(a)
+      const top = at(a, edge)
       let r: number, y: number
       if (i <= rings) {
-        r = edge * Math.pow(i / rings, 0.8)
-        y = h(Math.sin(a) * r, Math.cos(a) * r) + drift(a) * rise(r / edge)
+        r = edge * Math.pow(i / rings, 0.75)
+        y = at(a, r)
       } else {
         y = top + (-0.84 - top) * Math.pow((i - rings) / skirt, 1.4)
         r = Math.sqrt(Math.max(RI * RI - y * y, 0)) - 0.004
@@ -418,7 +425,7 @@ export function cottage(grains: number): Scene {
   }
   const h: Height = (x, z) => {
     const r = Math.hypot(x, z)
-    return GROUND_Y + 0.03 * (1 - (r / 0.8) ** 2) + 0.028 * (fbm(x * 3.2 + 4, z * 3.2) - 0.5) + 0.06 * Math.max(0, (r - 0.6) / 0.2) ** 2 - path(x, z)
+    return GROUND_Y + 0.03 * (1 - (r / 0.8) ** 2) + 0.028 * (fbm(x * 3.2 + 4, z * 3.2) - 0.5) - path(x, z)
   }
   ground(m, h, 0, 0.16)
   const HT: V3 = [hx, h(hx, hz) - 0.022, hz]
@@ -949,9 +956,10 @@ export function village(grains: number): Scene {
   const lights: SceneLight[] = []
   const h: Height = (x, z) => {
     const r = Math.hypot(x, z)
-    return GROUND_Y + 0.028 * (1 - (r / 0.8) ** 2) + 0.024 * (fbm(x * 3 + 7.3, z * 3 + 1.9) - 0.5) + 0.06 * Math.max(0, (r - 0.6) / 0.2) ** 2
+    return GROUND_Y + 0.028 * (1 - (r / 0.8) ** 2) + 0.024 * (fbm(x * 3 + 7.3, z * 3 + 1.9) - 0.5)
   }
-  ground(m, h, 0, 0.14, 7)
+  // lowest towards the village's best side (yaw -0.45), so the square and the pond show over it
+  ground(m, h, 0, 0.14, 7, 0.45)
 
   // the church, turned so its tower and long side both face the square
   const cr = rotY(-0.42)
@@ -1186,7 +1194,7 @@ export function grove(grains: number): Scene {
   const lights: SceneLight[] = []
   const h: Height = (x, z) => {
     const r = Math.hypot(x, z)
-    return GROUND_Y + 0.02 * (1 - (r / 0.8) ** 2) + 0.035 * Math.exp(-(x * x + (z + 0.08) ** 2) / 0.08) + 0.035 * (fbm(x * 2.6 + 3.1, z * 2.6 + 8.4) - 0.5) + 0.06 * Math.max(0, (r - 0.6) / 0.2) ** 2
+    return GROUND_Y + 0.02 * (1 - (r / 0.8) ** 2) + 0.035 * Math.exp(-(x * x + (z + 0.08) ** 2) / 0.08) + 0.035 * (fbm(x * 2.6 + 3.1, z * 2.6 + 8.4) - 0.5)
   }
   ground(m, h, 0, 0.15, 5)
 
