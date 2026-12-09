@@ -51,11 +51,14 @@ typography:
 rounded:
   pill: 999px
 spacing:
-  edge: 26px
-  edge-top: 22px
-  dock-bottom: 22px
-  dock-gap: 14px
-  control-gap: 10px
+  edge: 28px
+  edge-top: 24px
+  header-gap: 8px
+  dock-bottom: 24px
+  dock-gap: 16px
+  control-gap: 12px
+  option-inline: 16px
+  button-inline: 24px
   option-inset: 4px
   hit: 44px
 motion:
@@ -168,7 +171,10 @@ They span glass, metal, wood, light and granular matter. The photographed object
 | brass-400 | 0.82 0.11 82 | #e8bd6d | primary: the Shake button, caret, accent colour |
 | brass-500 | 0.75 0.12 78 | #d7a44d | text selection |
 
-**Contrast.** Measured on the rendered page; see the contrast section of the README for the numbers and method. Text on the canvas is measured from the frame actually painted under it.
+**Contrast.** Measured on the rendered page at 1440 and 390 px wide, with zero failures:
+- On solid fills (`contrast.mjs`): the lowest pair is idle scene names, umber-300 on umber-900, at **9.27:1**. Shake is 11.25:1 and the selected scene 12.90:1. The 404 page's lowest is 9.88:1.
+- On the canvas, which `contrast.mjs` cannot read: I rendered the show with the header text hidden at ten moments from 0.6 s to 30 s, and compared the text colour with the brightest pixel under each text box. The lowest is the hint, umber-300, at **6.84:1**, 3 s into the show at 1440 px. The wordmark never drops below 12.03:1.
+- Without WebGL, the wordmark over the still is at least 12.19:1.
 
 **Scene colours** are materials in `src/engine/scenes.ts`, not page tokens, because only the shaders read them: red and blue clapboard, white church siding, slate, two fir greens, snow with a blue shadow, brass, walnut, candle wax, and one warm grain colour (1.0, 0.6, 0.28) that every scene shares. Bulbs and windows are warm white; the church's stained glass is the only saturated light.
 
@@ -184,8 +190,8 @@ One family, because the globe carries the personality and a second face would co
 ## Layout
 
 A full-bleed stage fills the window and never scrolls.
-- **Header:** the wordmark top left and the hint top right, inset 26px and 22px from the top (safe-area aware). Under 520px wide they stack and centre.
-- **Dock:** centred at the bottom, 22px above the edge, on a scrim that fades up from the room colour so the controls never sit on a bright reflection.
+- **Header:** the wordmark top left and the hint top right, inset 28px from the sides and 24px from the top (safe-area aware). Under 520px wide they stack and centre.
+- **Dock:** centred at the bottom, 24px above the edge, on a scrim that fades up from the room colour so the controls never sit on a bright reflection.
 - **Framing:** the camera measures the real header and dock and fits the globe, the base and its foot into the space between them, so the base never sits under the controls at any size. The same framing code runs in the inlined boot script, so the falling mote lands exactly where the collar is drawn.
 - **Phone:** the globe fills the width with the base above the dock; the hint changes to "Drag to turn it. Flick to shake."
 
@@ -234,7 +240,7 @@ There are no marketing lines, no invented numbers and no exclamation marks.
 
 The page is static HTML with no framework, so behaviour comes from native elements:
 - **Scene picker:** a `fieldset` of three native radio inputs, so arrow keys, focus and the selected state come from the browser. The inputs cover their labels and are transparent; the focus ring draws on the visible pill.
-- **Shake:** a native `button` with `aria-keyshortcuts="S"`, disabled while the globe is arriving.
+- **Shake:** a native `button` with `aria-keyshortcuts="S"`, disabled while the globe is arriving. Disabled, it changes fill, ink and shadow together: muted umber on the raised umber fill with only the light ring, and no press.
 - **Stage:** the canvas's container is one Tab stop with `role="group"`, `aria-roledescription="snow globe"` and the scene's description; arrows turn it, Space and Enter shake it.
 - **Live region:** a polite region announces the scene name and its description when it changes.
 
@@ -248,3 +254,10 @@ Every control has rest, hover (only on hover-capable devices), instant focus-vis
 - Don't add decoration to the page: no clip art, no borders, no novelty face, no gradient text.
 - Don't put a spinner or a progress bar in front of the globe; the arrival is the loading.
 - Don't use pure black or pure white anywhere on the page.
+
+## Checks and known findings
+
+- **sloplint** (`--scope page`, run on the built HTML so the inlined stylesheet is read): no failures except gate 20, "no Hallmark stamp", which is Hallmark's own bookkeeping and a known false positive outside its flow. Warning 58 (the hint runs 17 words) is dismissed: it is two short instructions, not a hero line.
+- **`#fade`** carries a waiver comment in the stylesheet. It is a script-only canvas that holds a copy of the last frame during a reduced-motion scene change; empty, it is transparent, so it hides nothing without script.
+- **Motion scan** (transitions-agent 0.11.2): 100, "smooth". Its one note, that Shake could use an "error state shake" recipe, is dismissed; Shake is not an error state.
+- **The design.md linter** warns that `motion` is not a schema key. That is accepted: the timing tokens are worth recording next to the rest.

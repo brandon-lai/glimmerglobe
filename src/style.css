@@ -32,6 +32,7 @@
   --ring-soft: oklch(0.93 0.014 80 / 0.1);
   --focus: var(--brass-300);
   --scrim: oklch(0.145 0.012 62 / 0.72);
+  --shadow-drop: 0 8px 24px -12px oklch(0.1 0.01 60 / 0.6);
 
   --font-sans: "Mona Sans", ui-sans-serif, system-ui, sans-serif;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -44,7 +45,7 @@ html,
 body {
   height: 100%;
   margin: 0;
-  overflow: hidden;
+  overflow: clip;
   overscroll-behavior: none;
   background: var(--background);
   color: var(--foreground);
@@ -107,8 +108,8 @@ body {
 #fade {
   pointer-events: none;
 }
+/* #fade holds a copy of the last frame during a reduced-motion change; an empty canvas is transparent at rest */
 #fade {
-  opacity: 0;
   transition: opacity var(--dur-fade) var(--ease-out);
 }
 .still {
@@ -139,12 +140,12 @@ body {
 }
 .top {
   top: 0;
-  padding: max(22px, env(safe-area-inset-top)) max(26px, env(safe-area-inset-right)) 0 max(26px, env(safe-area-inset-left));
+  padding: max(24px, env(safe-area-inset-top)) max(28px, env(safe-area-inset-right)) 0 max(28px, env(safe-area-inset-left));
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 6px 24px;
+  gap: 8px 24px;
 }
 .mark {
   margin: 0;
@@ -183,11 +184,11 @@ html:not(.js) .js-only {
 
 .dock {
   bottom: 0;
-  padding: 28px 16px max(22px, env(safe-area-inset-bottom));
+  padding: 28px 16px max(24px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   background: linear-gradient(to top, var(--scrim), transparent);
 }
 .controls {
@@ -196,7 +197,7 @@ html:not(.js) .js-only {
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 .scenes {
   display: flex;
@@ -206,7 +207,7 @@ html:not(.js) .js-only {
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: var(--surface);
-  box-shadow: 0 0 0 1px var(--ring-soft), 0 8px 24px -12px oklch(0.1 0.01 60 / 0.6);
+  box-shadow: 0 0 0 1px var(--ring-soft), var(--shadow-drop);
 }
 .scenes label {
   position: relative;
@@ -227,7 +228,7 @@ html:not(.js) .js-only {
   display: flex;
   align-items: center;
   height: 44px;
-  padding: 0 15px;
+  padding: 0 16px;
   font-size: 14px;
   font-weight: 540;
   color: var(--muted-foreground);
@@ -258,7 +259,7 @@ html:not(.js) .js-only {
 
 .shake {
   height: 44px;
-  padding: 0 22px;
+  padding: 0 24px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: var(--primary);
@@ -267,18 +268,20 @@ html:not(.js) .js-only {
   font-size: 14px;
   font-weight: 620;
   cursor: pointer;
-  box-shadow: 0 8px 24px -12px oklch(0.1 0.01 60 / 0.6);
+  box-shadow: var(--shadow-drop);
   transition:
     transform var(--dur-press) ease-out,
     background-color var(--dur-press) var(--ease-out),
-    opacity var(--dur-press) var(--ease-out);
+    color var(--dur-press) var(--ease-out);
 }
 .shake:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 3px;
 }
 .shake:disabled {
-  opacity: 0.45;
+  background: var(--surface-raised);
+  color: var(--muted-foreground);
+  box-shadow: 0 0 0 1px var(--ring-soft);
   cursor: default;
 }
 @media (hover: hover) {
@@ -305,7 +308,7 @@ html:not(.js) .js-only {
     padding: 0 12px;
   }
   .shake {
-    padding: 0 18px;
+    padding: 0 20px;
   }
 }
 
