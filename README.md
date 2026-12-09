@@ -89,10 +89,10 @@ Two tiers, picked from the device:
 If frames keep running over about 20 ms, a governor lowers the pixel ratio a quarter step at a time. The room, table and base are soft and partly out of focus, so at a pixel ratio of 1.5 or more they are drawn without multisampling; that saves several milliseconds a frame for no visible loss. The miniature is multisampled, but only inside the glass's own box on screen, worked out from the sphere's outline each time the canvas changes size; at 1440×900 and a pixel ratio of 2 that one change takes about 5 ms off the busiest frames. The pond's mirror draws the scene a second time, held by a stencil to the ice and by a scissor to the ice's box on screen, which keeps it to about 0.2 ms. Scenes are built in a worker, so the main thread never stalls on geometry. The frame loop stops while the tab is hidden.
 
 **Measured** on this M3 Pro, in Chrome on the real GPU, against the live site and the same build served locally. Each run lasted 20 s and covered the arrival, the fill and a shake.
-- **Desktop**, at 1440×900 with a pixel ratio of 2: median frame 16.7 ms and 95th percentile 16.7 to 16.8 ms in every run, on every scene, for a steady 60 fps. In 12 runs of the final build, the worst frame was 16.8 ms in 8. Three dropped a single frame (33 ms) about 6 s after the shake, and one took 50 ms over a frame at start-up.
-- **Phone tier**, at 390×844 with a pixel ratio of 3, capped to 1.75: the same median, 95th percentile and worst frame.
+- **Desktop**, at 1440×900 with a pixel ratio of 2: median frame 16.7 ms and 95th percentile 16.7 to 16.8 ms in every run, on every scene, for a steady 60 fps. On the current build, with the pond and the glass-sized multisampling, the worst frame on the live site was 16.8 ms on all three scenes, with no slow frames. In 12 runs of the build before it, three dropped a single frame (33 ms) about 6 s after the shake and one took 50 ms over a frame at start-up; an A/B on the same machine put those down to the machine rather than the page.
+- **Phone tier**, at 390×844 with a pixel ratio of 3, capped to 1.75: the same median, 95th percentile and worst frame on all three scenes.
 
-On a simulated slow 4G phone, the mote of light starts moving at 0.95 s, before the script bundle arrives, and the first WebGL frame lands at 3.0 s. The whole visit is 125 KB in 6 requests, all from this site.
+On a simulated slow 4G phone, the mote of light starts moving at 0.86 s, before the script bundle arrives, and the first WebGL frame lands at 3.0 s. The whole visit is 129 KB in 6 requests, all from this site.
 
 ### Accessibility
 
