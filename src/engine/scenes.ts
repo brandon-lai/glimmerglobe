@@ -56,6 +56,14 @@ const pillow = (w: number, l: number, hh: number) => {
     return lp(p, n) + dome - hh * 0.4 * Math.max(ex, ez) ** 4
   }
 }
+/** A thin patch of snow whose corners melt away, so from above it is a rounded drift rather than a tile. */
+const blob = (w: number, l: number) => {
+  const lp = lumpy(0.0009, 160)
+  return (p: V3, n: V3) => {
+    const ex = Math.min(1, Math.abs(p[0]) / (w / 2)), ez = Math.min(1, Math.abs(p[2]) / (l / 2))
+    return lp(p, n) - Math.min(w, l) * 0.42 * (ex * ez) ** 1.5
+  }
+}
 type Height = (x: number, z: number) => number
 
 function setKeys(m: Mesh, from: number, to: number, f: (p: V3, mat: number) => number) {
@@ -579,6 +587,9 @@ export function cottage(grains: number): Scene {
 const IRON: V3 = [0.035, 0.035, 0.04]
 const BOARD: V3 = [0.72, 0.7, 0.64]
 const SLATE: V3 = [0.085, 0.085, 0.095]
+/** The spire's slate, a weathered grey a little lighter than the roofs, so its faces never sink into a dark room. */
+const SPIRE: V3 = [0.15, 0.155, 0.17]
+const LEAD: V3 = [0.2, 0.2, 0.22]
 const STONE: V3 = [0.26, 0.25, 0.24]
 const GILT: V3 = [0.85, 0.62, 0.25]
 /** Leaded glass: mostly amber and gold, with some ruby, a few blues and a green. */
@@ -856,11 +867,72 @@ function church(m: Mesh, X: (p: V3) => V3, lights: SceneLight[]) {
     rbox(m, [0.006, 0.006, T - 0.03], 0.002, M.wood, [0.2, 0.13, 0.08], { at: [tx, by + 0.064, 0] })
   })
   keyed(0.9, 0.92, 69, () => sphere(m, 0.0075, M.lamp, [1, 0.78, 0.46], [tx, by + 0.078, 0], 8))
+  const sy = by + bh + 0.014
+  const SH = 0.3, sh = T / 2 - 0.006, BAND = 0.4
+  // the outward horizontal of each face, and the angle its normal leans out from straight up
+  const faceDir = (k: number): V3 => [Math.sin((k * Math.PI) / 2), 0, Math.cos((k * Math.PI) / 2)]
+  const fe = Math.atan2(SH, sh)
   keyed(0.6, 0.78, 70, () => {
-    const sy = by + bh + 0.014
-    place(() => pyramid(m, T / 2 - 0.006, 0.3, M.roof, SLATE, 12), (v) => v, [tx, sy, 0])
+    place(() => pyramid(m, sh, SH, M.roof, SPIRE, 12), (v) => v, [tx, sy, 0])
+    // a band of lead flashing part way up, which holds a ledge of snow
+    const w = sh * (1 - BAND) + 0.002
+    for (let k = 0; k < 4; k++) {
+      const d = faceDir(k)
+      rbox(m, [w * 2 + 0.006, 0.007, 0.007], 0.0022, M.trim, LEAD, { rot: rotY((k * Math.PI) / 2), at: [tx + d[0] * w, sy + SH * BAND, d[2] * w] })
+    }
     sphere(m, 0.0075, M.bauble, GILT, [tx, sy + 0.302, 0], 8)
     lathe(m, [[0, 0.05], [0.0016, 0.0], [0.0026, -0.004]], 6, M.bauble, GILT, { at: [tx, sy + 0.308, 0] })
+  })
+  keyed(0.74, 0.86, 72, () => {
+    // Snow caught along the four hips, on the band and in patches on the slates. The hips are the
+    // spire's outline from every side, so snow there keeps it standing out against a dark room.
+    const e = Math.atan2(SH, sh * Math.SQRT2)
+    const L = Math.hypot(SH, sh * Math.SQRT2)
+    const r = rng(73)
+    for (let k = 0; k < 4; k++) {
+      const phi = Math.PI / 4 + (k * Math.PI) / 2
+      const rot = compose(rotX(e), rotY(phi))
+      const across = rot([1, 0, 0])
+      const n = 10
+      for (let i = 0; i < n - 1; i++) {
+        if (r() < 0.05 || (i === n - 2 && r() < 0.5)) continue
+        const s = (i + 0.5) / n
+        const w = mix(0.011, 0.004, s) * (0.6 + r() * 0.8)
+        const t = w * (0.5 + r() * 0.3)
+        const len = (L / n) * (0.95 + r() * 0.45)
+        const rad = (1 - s) * sh * Math.SQRT2
+        const out = t * 0.05
+        const side = (r() - 0.5) * w * 0.5
+        const at: V3 = [tx + Math.sin(phi) * (rad + Math.sin(e) * out) + across[0] * side, sy + s * SH + Math.cos(e) * out, Math.cos(phi) * (rad + Math.sin(e) * out) + across[2] * side]
+        rbox(m, [w, t, len], t * 0.48, M.snow, SNOW, { seg: 5, disp: lumpy(0.0014, 160), rot, at })
+      }
+    }
+    for (let k = 0; k < 4; k++) {
+      const d = faceDir(k)
+      const tan: V3 = [d[2], 0, -d[0]]
+      const rot = compose(rotX(fe), rotY((k * Math.PI) / 2))
+      const nf: V3 = [d[0] * Math.sin(fe), Math.cos(fe), d[2] * Math.sin(fe)]
+      // the band's ledge, broken where the snow has slid off
+      const wb = sh * (1 - BAND) + 0.003
+      let u = -wb - 0.002
+      while (u < wb) {
+        const len = 0.014 + r() * 0.03
+        const gap = r() < 0.35 ? 0.006 + r() * 0.01 : 0
+        const l = Math.min(len, wb + 0.003 - u)
+        const c = u + l / 2
+        rbox(m, [l, 0.005 + r() * 0.002, 0.008], 0.0024, M.snow, SNOW, { seg: 4, disp: lumpy(0.0012, 140), rot: rotY((k * Math.PI) / 2), at: [tx + d[0] * (wb + 0.001) + tan[0] * c, sy + SH * BAND + 0.005, d[2] * (wb + 0.001) + tan[2] * c] })
+        u += len + gap
+      }
+      // drifts banked against the slates just above the eave and the band, where the snow can rest
+      for (let j = 0; j < 4; j++) {
+        const s = (j < 2 ? 0.012 : BAND + 0.014) + r() * 0.02
+        const half = sh * (1 - s)
+        const lat = (j % 2 ? 1 : -1) * (0.15 + r() * 0.5) * half
+        const pw = (0.012 + r() * 0.014) * (1 - s * 0.6), pl = 0.006 + r() * 0.006, pt = 0.0035
+        const at: V3 = [tx + d[0] * half + tan[0] * lat + nf[0] * pt * 0.15, sy + s * SH + nf[1] * pt * 0.15, d[2] * half + tan[2] * lat + nf[2] * pt * 0.15]
+        rbox(m, [pw, pt, pl], pt * 0.48, M.snow, SNOW, { seg: 6, disp: blob(pw, pl), rot, at })
+      }
+    }
   })
   keyed(0.56, 0.66, 71, () => {
     rbox(m, [T + 0.02, 0.014, T + 0.02], 0.0065, M.snow, SNOW, { seg: 6, disp: lumpy(0.003, 60), at: [tx, by + bh + 0.019, 0] })
