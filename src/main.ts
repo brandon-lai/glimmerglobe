@@ -134,11 +134,55 @@ function run(engine: Engine) {
     const globePx = stage.clientHeight / (2 * f.d * Math.tan(f.fov / 2))
     return 1.15 / globePx
   }
-  let drag: { id: number; x: number; y: number; x0: number; y0: number; t: number; vx: number; vy: number; moved: boolean } | null = null
+  // A flick is judged on the whole gesture: every sample from pointerdown on (coalesced ones
+  // included) is kept, and the speed is the distance covered in the last 100 ms of samples. A
+  // short flick is often only two to five move events, so it is judged again at pointerup, where
+  // most flicks end. Touch needs less speed than a mouse: a thumb covers fewer pixels.
+  type Sample = { t: number; x: number; y: number }
+  type Drag = { id: number; touch: boolean; s: Sample[]; x0: number; y0: number; moved: boolean; moves: number; fast: { t: number; x: number; y: number } | null }
+  let drag: Drag | null = null
+  let lastGesture: Record<string, unknown> | null = null
+  const RELEASE_MS = 100
+  const MID_MS = 80
+  const need = (touch: boolean) => {
+    const size = Math.min(stage.clientWidth, stage.clientHeight) / 1000
+    return touch ? Math.max(0.25, 0.55 * size) : Math.max(0.8, 1.1 * size)
+  }
+  const minDist = (touch: boolean) => (touch ? 30 : 40)
+  // where the pointer was at time t, between samples
+  function at(s: Sample[], t: number): [number, number] {
+    if (t <= s[0].t) return [s[0].x, s[0].y]
+    for (let i = 1; i < s.length; i++) {
+      const b = s[i]
+      if (t > b.t) continue
+      const a = s[i - 1]
+      const k = (t - a.t) / Math.max(1e-3, b.t - a.t)
+      return [a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k]
+    }
+    const l = s[s.length - 1]
+    return [l.x, l.y]
+  }
+  // velocity, in px/ms, over the last `win` ms of samples, or the whole gesture if it is shorter
+  function velocity(s: Sample[], win: number) {
+    const l = s[s.length - 1]
+    const w = Math.min(win, l.t - s[0].t)
+    if (w <= 0) return { vx: 0, vy: 0, v: 0, w: 0 }
+    const [x, y] = at(s, l.t - w)
+    const vx = (l.x - x) / w
+    const vy = (l.y - y) / w
+    return { vx, vy, v: Math.hypot(vx, vy), w }
+  }
+  const strength = (v: number, n: number) => Math.min(1.6, Math.max(1, 0.6 + (0.4 * v) / n))
+  function addSample(d: Drag, t: number, x: number, y: number) {
+    const l = d.s[d.s.length - 1]
+    d.s.push({ t: Math.max(t, l.t + 0.5), x, y })
+    while (d.s.length > 2 && d.s[1].t < t - 300) d.s.shift()
+  }
+
   stage.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return
     if (drag) return
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, vx: 0, vy: 0, moved: false }
+    drag = { id: e.pointerId, touch: e.pointerType !== "mouse", s: [{ t: e.timeStamp, x: e.clientX, y: e.clientY }], x0: e.clientX, y0: e.clientY, moved: false, moves: 0, fast: null }
     try {
       stage.setPointerCapture(e.pointerId)
     } catch {
@@ -149,27 +193,43 @@ function run(engine: Engine) {
   })
   stage.addEventListener("pointermove", (e) => {
     if (!drag || e.pointerId !== drag.id) return
+    const l = drag.s[drag.s.length - 1]
+    const dx = e.clientX - l.x
+    drag.moves++
+    const co = e.getCoalescedEvents?.() ?? []
+    for (const c of co.length ? co : [e]) addSample(drag, c.timeStamp, c.clientX, c.clientY)
     if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) >= 4) drag.moved = true
-    const dt = Math.max(4, e.timeStamp - drag.t) / 1000
-    const dx = e.clientX - drag.x
-    const dy = e.clientY - drag.y
-    drag.x = e.clientX
-    drag.y = e.clientY
-    drag.t = e.timeStamp
     engine.turnBy(dx * turnPerPx())
-    const a = 1 - Math.exp(-dt / 0.06)
-    drag.vx += (dx / dt - drag.vx) * a
-    drag.vy += (dy / dt - drag.vy) * a
-    // a quick flick in any direction shakes it
-    const size = Math.min(stage.clientWidth, stage.clientHeight)
-    const speed = Math.hypot(drag.vx, drag.vy) / size
-    if (speed > 2.4 && !reduce) engine.shake(Math.min(1.6, speed / 2.4))
+    // Before the pointer lifts, only shaking it back and forth (a fast stroke that reverses the
+    // one before) or a very fast stroke shakes it. A quick turn that stops before lifting does not.
+    const m = velocity(drag.s, MID_MS)
+    const n = need(drag.touch)
+    if (!reduce && m.w >= 40 && m.v >= n && m.v * m.w >= minDist(drag.touch) / 2) {
+      const ux = m.vx / m.v
+      const uy = m.vy / m.v
+      const t = drag.s[drag.s.length - 1].t
+      const f = drag.fast
+      if ((f && ux * f.x + uy * f.y < -0.5 && t - f.t < 400) || (m.v >= 4 * n && m.v * m.w >= minDist(drag.touch))) engine.shake(strength(m.v, n))
+      drag.fast = { t, x: ux, y: uy }
+    }
   })
   const end = (e: PointerEvent) => {
     if (!drag || e.pointerId !== drag.id) return
     engine.dragging = false
-    const stale = e.timeStamp - drag.t > 80
-    engine.yawVel = reduce || stale ? 0 : Math.max(-6, Math.min(6, drag.vx * turnPerPx()))
+    const l = drag.s[drag.s.length - 1]
+    if (e.type === "pointerup" && Math.hypot(e.clientX - l.x, e.clientY - l.y) > 0.5) {
+      engine.turnBy((e.clientX - l.x) * turnPerPx())
+      addSample(drag, e.timeStamp, e.clientX, e.clientY)
+    }
+    const last = drag.s[drag.s.length - 1]
+    // a finger that stopped before it lifted is not a flick, and leaves the globe still
+    const stale = e.timeStamp - last.t > 100
+    const r = velocity(drag.s, RELEASE_MS)
+    const n = need(drag.touch)
+    const flick = e.type === "pointerup" && !stale && r.v >= n && r.v * r.w >= minDist(drag.touch)
+    const shook = flick && !reduce && engine.shake(strength(r.v, n))
+    lastGesture = { pointer: e.pointerType, v: +r.v.toFixed(3), need: +n.toFixed(3), dist: +(r.v * r.w).toFixed(1), ms: +(last.t - drag.s[0].t).toFixed(1), win: +r.w.toFixed(1), moves: drag.moves, stale, flick, shook }
+    engine.yawVel = reduce || stale ? 0 : Math.max(-6, Math.min(6, r.vx * 1000 * turnPerPx()))
     // a tap on the left or right third turns it a step, for anyone who can't drag
     const tap = e.type === "pointerup" && !drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4
     drag = null
@@ -238,6 +298,9 @@ function run(engine: Engine) {
         return engine.setScene(id)
       },
       time: () => engine.time(),
+      get lastGesture() {
+        return lastGesture
+      },
     },
   })
 }
