@@ -9,7 +9,7 @@ Everything the page loads is bundled and served from this site. It makes no thir
 | [Christmas Photo Studio 01](https://polyhaven.com/a/christmas_photo_studio_01) HDRI | `src/assets/room.webp`: the room reflected in the glass and blurred behind the globe. Tone-encoded and downsized by `tools/env.mjs`. Its spherical harmonics and key light are in `src/engine/envdata.ts`. | Sergej Majboroda, Poly Haven | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | [Mona Sans](https://github.com/github/mona-sans) variable font, Latin subset | `public/fonts/mona-sans.woff2` | GitHub | SIL Open Font License 1.1, in `public/fonts/OFL.txt` |
 
-Every model in the globe (the cottage, the tree, the lighthouse, the grove, the base) is built in code in `src/engine/scenes.ts` and `src/engine/globe.ts`. There are no model files.
+Every model in the globe (the cottage, the village, the grove, the base) is built in code in `src/engine/scenes.ts` and `src/engine/globe.ts`. There are no model files.
 
 ## Code
 

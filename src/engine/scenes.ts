@@ -926,9 +926,9 @@ export function village(grains: number): Scene {
   }
 
   // plain firs at the edges, and the village tree hung with warm white lights
-  fir(m, { at: [-0.6, h(-0.6, -0.3) - 0.02, -0.3], height: 0.34, radius: 0.1, tiers: 8, seed: 141, snowy: 0.65, k0: 0.36, k1: 0.6 })
+  fir(m, { at: [-0.58, h(-0.58, -0.29) - 0.02, -0.29], height: 0.34, radius: 0.1, tiers: 8, seed: 141, snowy: 0.65, k0: 0.36, k1: 0.6 })
   fir(m, { at: [0.08, h(0.08, -0.62) - 0.02, -0.62], height: 0.38, radius: 0.1, tiers: 8, seed: 142, snowy: 0.65, k0: 0.38, k1: 0.62 })
-  fir(m, { at: [0.6, h(0.6, -0.4) - 0.02, -0.4], height: 0.44, radius: 0.1, tiers: 9, seed: 143, snowy: 0.65, k0: 0.4, k1: 0.62 })
+  fir(m, { at: [0.58, h(0.58, -0.3) - 0.02, -0.3], height: 0.44, radius: 0.075, tiers: 9, seed: 143, snowy: 0.65, k0: 0.4, k1: 0.62 })
   fir(m, { at: [-0.4, h(-0.4, 0.46) - 0.02, 0.46], height: 0.22, radius: 0.07, tiers: 6, seed: 144, snowy: 0.65, k0: 0.32, k1: 0.52 })
   fir(m, { at: [0.25, h(0.25, 0.02) - 0.02, 0.02], height: 0.32, radius: 0.095, tiers: 8, seed: 145, snowy: 0.4, k0: 0.5, k1: 0.86, decorate: { lights, bulb: [1, 0.8, 0.52], nbulb: 40, power: 0.4, star: [1, 0.86, 0.56] } })
 
