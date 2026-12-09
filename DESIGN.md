@@ -87,7 +87,7 @@ components:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.muted}"
     rounded: "{rounded.pill}"
-    padding: 0px
+    padding: 4px
   scene-option:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.muted}"
@@ -184,6 +184,7 @@ They span glass, metal, wood, light and granular matter. The photographed object
 - The wordmark uses the expanded width (`wdth` 125) at weight 640. It is the only display moment.
 - The hint and controls use the normal width: the hint at 13px/1.4 in muted umber, scene names at 14px weight 540, Shake at 14px weight 620.
 - The 404 title is 28px weight 600 with balanced wrapping; its line below is 15px/1.5 at most 36ch.
+- Sizes are set in rem, so they follow the visitor's own text size; the pixel values here are at the default 16px root. Controls take a minimum height of 44px rather than a fixed one, so larger text grows them.
 
 One family, because the globe carries the personality and a second face would compete with it. The wide cut gives the name the proportions of a label on a museum plinth.
 
@@ -193,7 +194,7 @@ A full-bleed stage fills the window and never scrolls.
 - **Header:** the wordmark top left and the hint top right, inset 28px from the sides and 24px from the top (safe-area aware). Under 520px wide they stack and centre.
 - **Dock:** centred at the bottom, 24px above the edge, on a scrim that fades up from the room colour so the controls never sit on a bright reflection.
 - **Framing:** the camera measures the real header and dock and fits the globe, the base and its foot into the space between them, so the base never sits under the controls at any size. The same framing code runs in the inlined boot script, so the falling mote lands exactly where the collar is drawn.
-- **Phone:** the globe fills the width with the base above the dock; the hint changes to "Drag to turn it. Flick to shake."
+- **Phone:** the globe fills the width with the base above the dock; the hint changes to "Drag, or tap a side, to turn it. Flick to shake."
 
 ## Elevation & Depth
 
@@ -201,7 +202,7 @@ Only the scene picker and the Shake button float, each with a 1px light ring at 
 
 ## Shapes
 
-Every control is a pill. The selected scene sits inside the picker on a pill inset 4px from top and bottom, so the radii stay concentric. The globe's own shapes are physical: a sphere of thick glass, a turned base with a brass collar, and miniatures with snow lying in domed, tapered pillows.
+Every control is a pill. The selected scene sits inside the picker on a pill inset 4px on every side, so the radii stay concentric, and carries a 1px brass ring, so the selection never rests on colour alone. The globe's own shapes are physical: a sphere of thick glass, a turned base with a brass collar, and miniatures with snow lying in domed, tapered pillows.
 
 ## Motion & Micro-interaction
 
@@ -220,16 +221,16 @@ Every control is a pill. The selected scene sits inside the picker on a pill ins
 
 **Shake and scene change.** A flick, the Shake button, S, Space or Enter lifts everything into a whirl that settles again over about 8 s. Changing scene goes through the same whirl: the light lifts off the old scene and settles as the new one. Shakes are limited to one every 0.35 s. A scene chosen before the pour begins pours straight into that scene, and one chosen in the first instant of the pour waits for the light to land and then whirls.
 
-**Turning.** Dragging turns the globe live under the pointer, and the water lags behind the glass on a damped spring, so the scene swings a little and settles. Letting go keeps the spin, which decays over about a second. A quick flick in any direction shakes it. The left and right arrow keys spin it.
+**Turning.** Dragging turns the globe live under the pointer, and the water lags behind the glass on a damped spring, so the scene swings a little and settles. Letting go keeps the spin, which decays over about a second. A quick flick in any direction shakes it. The left and right arrow keys spin it, and so does a tap or click on the left or right third of the globe, one step each, for anyone who can't drag.
 
-**Reduced motion.** There is no arrival, no fill, no whirl and no spin. The resting scene is drawn once, with the snow still. Shake cross-fades to a new still arrangement of the snow, a scene change is the same 400ms cross-fade, and the arrow keys turn the globe by fixed steps. A drag still turns it, since the visitor is moving it.
+**Reduced motion.** There is no arrival, no fill, no whirl and no spin. The resting scene is drawn once, with the snow still. Shake cross-fades to a new still arrangement of the snow, a scene change is the same 400ms cross-fade, and the arrow keys and side taps turn the globe by fixed steps. A drag still turns it, since the visitor is moving it. With no flick to offer, the hint reads "Drag, or click a side, to turn it. Press S to shake." (touch: "Drag, or tap a side, to turn it.").
 
 **Not running when unseen.** The frame loop stops while the tab is hidden and draws nothing.
 
 ## Voice & Content Strategy
 
 Plain and concrete, in sentence case. The copy names what is in the globe, never the technique:
-- **Hint:** "Drag to turn it. Flick, or press S, to shake." (touch: "Drag to turn it. Flick to shake.")
+- **Hint:** "Drag, or click a side, to turn it. Flick, or press S, to shake." (touch: "Drag, or tap a side, to turn it. Flick to shake.")
 - **Controls:** "Cottage", "Village", "Grove", "Shake".
 - **Text alternative:** each scene has one sentence, read as the stage's description and announced when the scene changes, for example "A snowy cottage with lit windows and a fir tree hung with lights, while snow falls slowly around it."
 - **404:** "This page settled somewhere else." and "There is only one globe, and it lives on the front page."
@@ -241,7 +242,8 @@ There are no marketing lines, no invented numbers and no exclamation marks.
 The page is static HTML with no framework, so behaviour comes from native elements:
 - **Scene picker:** a `fieldset` of three native radio inputs, so arrow keys, focus and the selected state come from the browser. The inputs cover their labels and are transparent; the focus ring draws on the visible pill.
 - **Shake:** a native `button` with `aria-keyshortcuts="S"`, disabled while the globe is arriving. Disabled, it changes fill, ink and shadow together: muted umber on the raised umber fill with only the light ring, and no press.
-- **Stage:** the canvas's container is one Tab stop with `role="group"`, `aria-roledescription="snow globe"` and the scene's description; arrows turn it, Space and Enter shake it.
+- **Stage:** the canvas's container is one Tab stop with `role="group"`, `aria-roledescription="snow globe"` and the scene's description; arrows turn it, Space and Enter shake it. Its focus ring draws on a layer above the canvases, which would otherwise cover it. The stage and the dock share one `main` landmark under the header.
+- **Announcements:** "Shaken." is announced only when a shake was accepted.
 - **Live region:** a polite region announces the scene name and its description when it changes.
 
 Every control has rest, hover (only on hover-capable devices), instant focus-visible, active, disabled and selected states, with a 44px target.
@@ -257,7 +259,7 @@ Every control has rest, hover (only on hover-capable devices), instant focus-vis
 
 ## Checks and known findings
 
-- **sloplint** (`--scope page`, run on the built HTML so the inlined stylesheet is read): no failures except gate 20, "no Hallmark stamp", which is Hallmark's own bookkeeping and a known false positive outside its flow. Warning 58 (the hint runs 17 words) is dismissed: it is two short instructions, not a hero line.
+- **sloplint** (`--scope page`, run on the built HTML so the inlined stylesheet is read): no failures except gate 20, "no Hallmark stamp", which is Hallmark's own bookkeeping and a known false positive outside its flow. Warning 58 (the hint runs 25 words) is dismissed: it counts the mouse and touch wordings together, and only one shows, as two short instructions of at most 14 words, not a hero line.
 - **`#fade`** carries a waiver comment in the stylesheet. It is a script-only canvas that holds a copy of the last frame during a reduced-motion scene change; empty, it is transparent, so it hides nothing without script.
 - **Motion scan** (transitions-agent 0.11.2): 100, "smooth". Its one note, that Shake could use an "error state shake" recipe, is dismissed; Shake is not an error state.
 - **The design.md linter** warns that `motion` is not a schema key. That is accepted: the timing tokens are worth recording next to the rest.

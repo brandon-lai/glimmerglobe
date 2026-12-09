@@ -51,6 +51,7 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
   accent-color: var(--primary);
   caret-color: var(--primary);
   scrollbar-color: var(--umber-600) var(--background);
@@ -81,12 +82,18 @@ body {
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
 }
 .stage:active {
   cursor: grabbing;
 }
-.stage:focus-visible {
+/* the focus ring draws on a layer above the canvases, which would cover an inset shadow on the stage itself */
+.stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.stage:focus-visible::after {
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 .stage canvas,
@@ -149,7 +156,7 @@ body {
 }
 .mark {
   margin: 0;
-  font-size: 19px;
+  font-size: 1.1875rem;
   line-height: 1;
   font-weight: 640;
   font-stretch: 125%;
@@ -159,7 +166,7 @@ body {
 }
 .hint {
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.4;
   color: var(--muted-foreground);
 }
@@ -202,7 +209,7 @@ html:not(.js) .js-only {
 .scenes {
   display: flex;
   margin: 0;
-  padding: 0;
+  padding: 0 4px;
   min-width: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
@@ -227,9 +234,9 @@ html:not(.js) .js-only {
   position: relative;
   display: flex;
   align-items: center;
-  height: 44px;
+  min-height: 44px;
   padding: 0 16px;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 540;
   color: var(--muted-foreground);
   transition: color var(--dur-press) var(--ease-out);
@@ -248,24 +255,29 @@ html:not(.js) .js-only {
 }
 .scenes input:checked + span::before {
   background: var(--surface-raised);
-  box-shadow: 0 0 0 1px var(--ring-soft);
+  box-shadow: inset 0 0 0 1px var(--selected-foreground);
 }
 .scenes input:focus-visible + span::before {
   box-shadow: 0 0 0 2px var(--focus);
+}
+.scenes input:checked:focus-visible + span::before {
+  box-shadow:
+    inset 0 0 0 1px var(--selected-foreground),
+    0 0 0 2px var(--focus);
 }
 .scenes span {
   isolation: isolate;
 }
 
 .shake {
-  height: 44px;
+  min-height: 44px;
   padding: 0 24px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: var(--primary);
   color: var(--primary-foreground);
   font: inherit;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 620;
   cursor: pointer;
   box-shadow: var(--shadow-drop);
@@ -329,7 +341,7 @@ html:not(.js) .js-only {
 }
 .lost-title {
   margin: 8px 0 0;
-  font-size: 28px;
+  font-size: 1.75rem;
   line-height: 1.2;
   font-weight: 600;
   text-wrap: balance;
@@ -337,7 +349,7 @@ html:not(.js) .js-only {
 .lost-desc {
   margin: 0;
   max-width: 36ch;
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.5;
   color: var(--muted-foreground);
   text-wrap: pretty;

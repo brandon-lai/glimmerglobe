@@ -51,6 +51,11 @@ else run(engine)
 function run(engine: Engine) {
   const reduce = engine.reduce
   let ready = false
+  // without motion there is no flick, so the hint stops offering one
+  if (reduce) {
+    $(".hint-fine").textContent = "Drag, or click a side, to turn it. Press S to shake."
+    $(".hint-touch").textContent = "Drag, or tap a side, to turn it."
+  }
   const setScene = (id: SceneId) => {
     for (const r of radios) r.checked = r.value === id
     desc.textContent = SCENES[id].alt
@@ -88,15 +93,21 @@ function run(engine: Engine) {
   }
 
   let reduceShakes = 0
-  function shake(strength = 1) {
-    if (!ready) return
+  function shake(strength = 1): boolean {
+    if (!ready) return false
     if (reduce) {
       crossFade(() => {
         engine.frozen = 40 + 7.3 * ++reduceShakes
       })
-      return
+      return true
     }
-    engine.shake(strength)
+    return engine.shake(strength)
+  }
+
+  // one step of turn, from an arrow key or a tap on either side
+  function step(dir: number) {
+    if (reduce) engine.turnBy(dir * 0.26)
+    else engine.yawVel = Math.max(-3, Math.min(3, engine.yawVel + dir * 1.1))
   }
 
   let pending: SceneId | null = null
@@ -111,8 +122,7 @@ function run(engine: Engine) {
 
   for (const r of radios) r.addEventListener("change", () => r.checked && choose(r.value as SceneId))
   shakeBtn.addEventListener("click", () => {
-    shake()
-    say("Shaken.")
+    if (shake()) say("Shaken.")
   })
 
   // ---- turning and shaking by hand
@@ -121,11 +131,11 @@ function run(engine: Engine) {
     const globePx = stage.clientHeight / (2 * f.d * Math.tan(f.fov / 2))
     return 1.15 / globePx
   }
-  let drag: { id: number; x: number; y: number; t: number; vx: number; vy: number } | null = null
+  let drag: { id: number; x: number; y: number; x0: number; y0: number; t: number; vx: number; vy: number; moved: boolean } | null = null
   stage.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return
     if (drag) return
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, vx: 0, vy: 0 }
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, vx: 0, vy: 0, moved: false }
     try {
       stage.setPointerCapture(e.pointerId)
     } catch {
@@ -136,6 +146,7 @@ function run(engine: Engine) {
   })
   stage.addEventListener("pointermove", (e) => {
     if (!drag || e.pointerId !== drag.id) return
+    if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) >= 4) drag.moved = true
     const dt = Math.max(4, e.timeStamp - drag.t) / 1000
     const dx = e.clientX - drag.x
     const dy = e.clientY - drag.y
@@ -156,28 +167,32 @@ function run(engine: Engine) {
     engine.dragging = false
     const stale = e.timeStamp - drag.t > 80
     engine.yawVel = reduce || stale ? 0 : Math.max(-6, Math.min(6, drag.vx * turnPerPx()))
+    // a tap on the left or right third turns it a step, for anyone who can't drag
+    const tap = e.type === "pointerup" && !drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4
     drag = null
+    if (tap) {
+      const r = stage.getBoundingClientRect()
+      const u = (e.clientX - r.left) / r.width
+      if (u < 1 / 3) step(-1)
+      else if (u > 2 / 3) step(1)
+    }
   }
   stage.addEventListener("pointerup", end)
   stage.addEventListener("pointercancel", end)
 
   stage.addEventListener("keydown", (e) => {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-      const dir = e.key === "ArrowLeft" ? -1 : 1
-      if (reduce) engine.turnBy(dir * 0.26)
-      else engine.yawVel = Math.max(-3, Math.min(3, engine.yawVel + dir * 1.1))
+      step(e.key === "ArrowLeft" ? -1 : 1)
       e.preventDefault()
     } else if (e.key === " " || e.key === "Enter") {
-      shake()
-      say("Shaken.")
+      if (shake()) say("Shaken.")
       e.preventDefault()
     }
   })
   document.addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
     if (e.key === "s" || e.key === "S") {
-      shake()
-      say("Shaken.")
+      if (shake()) say("Shaken.")
     } else if (e.key >= "1" && e.key <= "3") {
       const id = IDS[+e.key - 1]
       setScene(id)

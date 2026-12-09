@@ -23,6 +23,7 @@ This is Brandon's brief, word for word:
 | Control | What it does |
 | --- | --- |
 | Drag (mouse or touch) | Turns the globe. Letting go keeps the spin for a moment. |
+| Tap or click the left or right third | Turns it one step, for anyone who can't drag. |
 | A quick flick, the Shake button, or S | Shakes it. |
 | Cottage, Village, Grove, or 1, 2, 3 | Changes scene through the same whirl. |
 | Left and right arrows, with the globe focused | Spin it. |
@@ -89,8 +90,9 @@ If frames keep running over about 20 ms, a governor lowers the pixel ratio a qua
 ### Accessibility
 
 - **Keyboard:** Tab reaches the globe, the scene picker and Shake, each with a visible focus ring. S shakes from anywhere, and 1, 2 and 3 pick a scene.
+- **Without dragging:** a tap or click on either side of the globe turns it a step, and the Shake button shakes it.
 - **Text alternative:** the globe is a labelled group described by one sentence for the scene, and a polite live region announces each scene change.
-- **Reduced motion:** no arrival, fill, whirl or spin. The resting scene is drawn once with the snow still. Shake cross-fades to a new still arrangement of the snow, and a scene change cross-fades too.
+- **Reduced motion:** no arrival, fill, whirl or spin. The resting scene is drawn once with the snow still. Shake cross-fades to a new still arrangement of the snow, and a scene change cross-fades too. The hint stops offering a flick.
 - **No WebGL2:** a still picture of the resting cottage, which only visitors without WebGL2 download.
 - **Contrast:** every text pair passes. The lowest is the hint over the canvas, at 6.84:1, measured on the actual frames under it across the whole show. See DESIGN.md for the method.
 

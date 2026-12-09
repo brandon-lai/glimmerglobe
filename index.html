@@ -24,37 +24,39 @@
   <body>
     <header class="top">
       <h1 class="mark">Glimmerglobe</h1>
-      <p class="hint js-only"><span class="hint-fine">Drag to turn it. Flick, or press S, to shake.</span><span class="hint-touch">Drag to turn it. Flick to shake.</span></p>
+      <p class="hint js-only"><span class="hint-fine">Drag, or click a side, to turn it. Flick, or press S, to shake.</span><span class="hint-touch">Drag, or tap a side, to turn it. Flick to shake.</span></p>
     </header>
 
-    <main
-      id="stage"
-      class="stage"
-      tabindex="0"
-      role="group"
-      aria-roledescription="snow globe"
-      aria-label="Snow globe. Left and right arrows turn it, Space shakes it."
-      aria-describedby="desc"
-    >
-      <canvas id="gl" aria-hidden="true"></canvas>
-      <canvas id="mote" aria-hidden="true"></canvas>
-      <canvas id="fade" aria-hidden="true"></canvas>
-      <img class="still" data-src="/still-cottage.jpg" alt="" width="1440" height="900" decoding="async" />
-      <noscript><img class="still still-ns" src="/still-cottage.jpg" alt="" width="1440" height="900" /></noscript>
-    </main>
-
-    <footer class="dock">
-      <p id="desc" class="vh">A snowy cottage with lit windows and a fir tree hung with lights, while snow falls slowly around it.</p>
-      <div class="controls js-only">
-        <fieldset class="scenes">
-          <legend class="vh">Scene</legend>
-          <label><input type="radio" name="scene" value="cottage" checked /><span>Cottage</span></label>
-          <label><input type="radio" name="scene" value="village" /><span>Village</span></label>
-          <label><input type="radio" name="scene" value="grove" /><span>Grove</span></label>
-        </fieldset>
-        <button id="shake" class="shake" type="button" aria-keyshortcuts="S">Shake</button>
+    <main>
+      <div
+        id="stage"
+        class="stage"
+        tabindex="0"
+        role="group"
+        aria-roledescription="snow globe"
+        aria-label="Snow globe. Left and right arrows turn it, Space shakes it."
+        aria-describedby="desc"
+      >
+        <canvas id="gl" aria-hidden="true"></canvas>
+        <canvas id="mote" aria-hidden="true"></canvas>
+        <canvas id="fade" aria-hidden="true"></canvas>
+        <img class="still" data-src="/still-cottage.jpg" alt="" width="1440" height="900" decoding="async" />
+        <noscript><img class="still still-ns" src="/still-cottage.jpg" alt="" width="1440" height="900" /></noscript>
       </div>
-    </footer>
+
+      <div class="dock">
+        <p id="desc" class="vh">A snowy cottage with lit windows and a fir tree hung with lights, while snow falls slowly around it.</p>
+        <div class="controls js-only">
+          <fieldset class="scenes">
+            <legend class="vh">Scene</legend>
+            <label><input type="radio" name="scene" value="cottage" checked /><span>Cottage</span></label>
+            <label><input type="radio" name="scene" value="village" /><span>Village</span></label>
+            <label><input type="radio" name="scene" value="grove" /><span>Grove</span></label>
+          </fieldset>
+          <button id="shake" class="shake" type="button" aria-keyshortcuts="S">Shake</button>
+        </div>
+      </div>
+    </main>
 
     <p id="live" class="vh" aria-live="polite"></p>
     <script type="module" src="/src/main.ts"></script>
