@@ -86,7 +86,11 @@ Two tiers, picked from the device:
 
 If frames keep running over about 20 ms, a governor lowers the pixel ratio a quarter step at a time. The room, table and base are soft and partly out of focus, so at a pixel ratio of 1.5 or more they are drawn without multisampling; that saves several milliseconds a frame for no visible loss. Scenes are built in a worker, so the main thread never stalls on geometry. The frame loop stops while the tab is hidden.
 
-**Measured** on this M3 Pro in Chrome on the real GPU, at 1440×900 and a pixel ratio of 2, over 20 s including the fill and a shake: median frame 16.7 ms, 95th percentile 16.7 ms (a steady 60 fps), worst frame 33.4 ms. A visitor with WebGL2 downloads about 136 KB in total.
+**Measured** on this M3 Pro, in Chrome on the real GPU, against the live site. Each run lasted 20 s and covered the arrival, the fill and a shake.
+- **Desktop**, at 1440×900 with a pixel ratio of 2: median frame 16.7 ms, 95th percentile 16.7 ms and worst frame 16.8 ms, for a steady 60 fps. Each scene measured the same.
+- **Phone tier**, at 390×844 with a pixel ratio of 3, capped to 1.75: the same median, 95th percentile and worst frame.
+
+On a simulated slow 4G phone, the mote of light starts moving at 0.95 s, before the script bundle arrives, and the first WebGL frame lands at 3.0 s. The whole visit is 125 KB in 6 requests, all from this site.
 
 ### Accessibility
 
