@@ -188,11 +188,13 @@ float snowH(vec3 p) {
   return vnoise3(p * 13.0) * 0.006 + vnoise3(p * 47.0) * 0.0017 + vnoise3(p * 160.0) * 0.00045;
 }
 
-// flakes packed against the glass: x how far inside its flake, y the flake's own random, zw its centre
-vec4 flakeCells(vec2 p, float per) {
+// one layer of loose flakes against the glass: x how far inside its flake (below 0 in the gap round it),
+// y the flake's own random, zw its cell; off is where this point sits from the flake's centre
+vec4 flakeCells(vec2 p, float per, out vec2 off) {
   vec2 ip = floor(p), fp = fract(p);
   float d1 = 8.0, d2 = 8.0;
-  vec2 c1 = vec2(0.0), c2 = vec2(0.0);
+  vec2 c1 = vec2(0.0);
+  off = vec2(0.0);
   for (int j = -1; j <= 1; j++)
     for (int i = -1; i <= 1; i++) {
       vec2 g = vec2(float(i), float(j));
@@ -200,13 +202,12 @@ vec4 flakeCells(vec2 p, float per) {
       c.x = mod(c.x, per);
       vec2 r = g + vec2(hash12(c), hash12(c + 17.31)) * 0.9 + 0.05 - fp;
       float d = dot(r, r);
-      if (d < d1) { d2 = d1; c2 = c1; d1 = d; c1 = c; }
-      else if (d < d2) { d2 = d; c2 = c; }
+      if (d < d1) { d2 = d1; d1 = d; c1 = c; off = -r; }
+      else if (d < d2) d2 = d;
     }
-  // some neighbours are one chip: no edge between them, and the bigger chip shares one tilt
-  bool merged = hash12(c1 + c2 + 0.37) < 0.45;
-  vec2 own = merged ? min(c1, c2) + max(c1, c2) * 0.013 : c1;
-  return vec4(merged ? 1.0 : sqrt(d2) - sqrt(d1), hash12(own + 5.17), own);
+  // some flakes lie loose, smaller than their cell, so the pile shows gaps here and there
+  float h = hash12(c1 + 9.3);
+  return vec4(sqrt(d2) - sqrt(d1) - (h < 0.4 ? 0.04 + 0.4 * h : -0.2), hash12(c1 + 5.17), c1);
 }
 
 void main() {
@@ -222,18 +223,26 @@ void main() {
     g = uRot * (g / e);
     N = normalize(N - (g - N * dot(g, N)));
   }
-  float packed = 0.0, flakeEdge = 1.0, flakeId = 0.5;
+  float packed = 0.0, pile = 1.0, flakeId = 0.5;
   if (vMat == 0 && vSub > 0.0) {
-    // below the drift line the snow is seen side-on through the glass: single flakes, each at its own tilt
+    // below the drift line the snow is seen side-on through the glass: a loose pile of single flakes,
+    // the nearest pressed to the glass, the layer behind showing through their gaps, and shade deeper in
     packed = smoothstep(0.0, 0.012, vSub);
-    // a whole number of flakes round the wall, so the pattern closes without a seam
-    vec2 fp = vec2(atan(vL.x, vL.z) / (2.0 * PI) * 130.0, vL.y / 0.04);
-    fp += (vec2(vnoise3(vL * 31.0), vnoise3(vL * 31.0 + 7.0)) - 0.5) * 0.9;
-    vec4 fc = flakeCells(fp, 130.0);
-    flakeEdge = mix(1.0, smoothstep(0.0, 0.14, fc.x), packed);
-    flakeId = fc.y;
-    vec3 tilt = vec3(hash12(fc.zw + 2.3), hash12(fc.zw + 7.9), hash12(fc.zw + 4.1)) - 0.5;
-    N = normalize(N + uRot * tilt * 0.9 * packed);
+    float ang = atan(vL.x, vL.z) / (2.0 * PI);
+    vec2 wob = (vec2(vnoise3(vL * 47.0), vnoise3(vL * 47.0 + 7.0)) - 0.5) * 0.7;
+    // whole numbers of flakes round the wall, so each layer closes without a seam
+    vec2 oa, ob;
+    vec4 fa = flakeCells(vec2(ang * 240.0, vL.y / 0.02) + wob, 240.0, oa);
+    vec4 fb = flakeCells(vec2(ang * 200.0 + 0.5, vL.y / 0.024 + 0.37) - wob, 200.0, ob);
+    float na = smoothstep(0.0, 0.08, fa.x), nb = smoothstep(0.0, 0.08, fb.x);
+    bool inA = na > 0.5;
+    vec2 own = inA ? fa.zw : fb.zw + 63.1;
+    flakeId = inA ? fa.y : fb.y;
+    vec3 tilt = vec3(hash12(own + 2.3), hash12(own + 7.9), hash12(own + 4.1)) - 0.5;
+    // each flake catches the light along its upper edge and shades its own lower edge
+    float edge = dot(inA ? oa : ob, normalize(vec2(tilt.x * 1.2, 1.0)));
+    pile = mix(1.0, mix(mix(0.4, 0.72, nb), 1.0, na) * clamp(1.0 + 0.42 * edge, 0.72, 1.2), packed);
+    N = normalize(N + uRot * tilt * 0.6 * packed);
   }
   vec3 V = normalize(uEye - vW);
   vec3 alb = vCol;
@@ -315,6 +324,7 @@ void main() {
     float D = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
     spec += uKeyCol * D * 0.25 * max(nl, 0.0) * sh;
   }
+  vec3 sss = vec3(0.0);
   for (int i = 0; i < 16; i++) {
     if (i >= uNL) break;
     vec3 lp = uLights[i * 2].xyz;
@@ -331,6 +341,8 @@ void main() {
     float D = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
     spec += E * D * 0.25 * max(nl, 0.0);
     glint += E * pow(max(dot(reflect(-V, fn), Ld), 0.0), 90.0);
+    // windows and lamps glow through the pile from the snow they light, broad and soft
+    if (packed > 0.0) sss += lc / (d2 + 0.05) * exp(-1.5 * sqrt(d2));
   }
   float nv = max(dot(N, V), 0.0);
   // needles are thin and matte: no grazing mirror, which drew the core cone's outline
@@ -340,13 +352,17 @@ void main() {
   if (m == 0) {
     // light landing on top of the drift soaks down through the packed flakes, fading and cooling with depth
     float fromTop = exp(-vSub / 0.14);
+    // and the brass collar and the base shade the bottom of the pile
+    float collar = smoothstep(COLLAR_Y - 0.01, COLLAR_Y + 0.2, vL.y);
     vec3 top = shIrr(vec3(0.0, 1.0, 0.0)) + uKeyCol * max(normalize(uKeyDir).y, 0.0) / PI * 0.6;
-    // each chip faces its own way: some catch the light from above and the room, some sit in their neighbours' shade
+    // each flake faces its own way: some catch the light from above and the room, some sit in their neighbours' shade
     float face = clamp(0.84 + 0.42 * (dot(N, normalize(vec3(0.0, 0.8, 0.0) + V)) - 0.6), 0.6, 1.12);
-    diff = mix(diff, max(diff, top * mix(0.88, 1.08, fromTop)) * face, packed);
-    alb *= mix(vec3(1.0), mix(vec3(0.9, 0.92, 0.95), vec3(1.0), fromTop), packed);
-    alb *= mix(0.8, 1.0, flakeEdge) * mix(1.0, 0.9 + 0.14 * flakeId, packed);
-    envSpec = mix(envSpec, vec3(dot(envSpec, vec3(0.3, 0.55, 0.15))) * 0.6, packed);
+    vec3 soak = max(diff, top * mix(0.8, 1.3, fromTop)) * face * mix(0.42, 1.0, collar);
+    soak += sss * vec3(1.0, 0.86, 0.7) * 3.0 * exp(-vSub / 0.12);
+    diff = mix(diff, soak * pile, packed);
+    alb *= mix(vec3(1.0), mix(vec3(0.9, 0.93, 0.97), vec3(1.0), fromTop), packed);
+    alb *= mix(1.0, 0.8 + 0.3 * flakeId, packed);
+    envSpec = mix(envSpec, vec3(dot(envSpec, vec3(0.3, 0.55, 0.15))) * 0.6 * pile, packed);
     // snow scatters cool in its own shade
     float lit = clamp(dot(diff, vec3(0.3, 0.5, 0.2)) * 1.4, 0.0, 1.0);
     alb *= mix(vec3(0.9, 0.94, 1.0), vec3(1.0), lit);
