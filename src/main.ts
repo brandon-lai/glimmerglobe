@@ -33,11 +33,14 @@ function say(msg: string) {
   requestAnimationFrame(() => (live.textContent = msg))
 }
 
-// Without WebGL2 the page shows a photograph of the resting cottage. The image
-// is only requested here, so visitors with WebGL never download it.
+// Without WebGL2 the page shows a photograph of the resting cottage, with a
+// portrait framing for tall screens. The images are only requested here, so
+// visitors with WebGL never download them.
 function fallback() {
   root.classList.add("no-gl")
   const still = $<HTMLImageElement>(".still")
+  const tall = still.parentElement?.querySelector<HTMLSourceElement>("source")
+  if (tall?.dataset.srcset && !tall.srcset) tall.srcset = tall.dataset.srcset
   if (still.dataset.src && !still.src) still.src = still.dataset.src
   stage.removeAttribute("tabindex")
   stage.setAttribute("aria-label", "Snow globe, shown as a still picture.")

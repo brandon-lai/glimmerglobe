@@ -704,16 +704,36 @@ vec3 globeLight(vec3 p, vec3 n) {
   }
   return acc;
 }
-// grained below 1 is the table seen through the water: the lens shrinks it, so the fine figure would
-// alias and only the broad figure shows, fading out toward the rim
+// the pixel footprint on the table, in table units. Only the pass that sees the table directly knows
+// it; reflections and refractions keep this default and get the averaged figure.
+vec2 tableFw = vec2(1.0);
+// A flat-sawn walnut board, its grain running away from the camera. It was cut a little off the log's
+// axis, so its rings meet the face as long arches about a pith off to the left and as nearly parallel
+// stripes away from it. Each year darkens from earlywood to latewood and snaps light again at the next;
+// a few leave a strong line, most a faint one; open pores are drawn out along the grain. Detail finer
+// than the footprint fades to its average, so the figure is crisp where the camera is focused, blurs with
+// the depth of field, and never shimmers.
+float tableGrain(vec2 q, vec2 fw) {
+  float wob = vnoise2(vec2(q.x * 0.5, q.y * 0.25)) * 0.5 + vnoise2(vec2(q.x * 1.8, q.y * 0.7)) * 0.08;
+  vec2 rc = vec2(q.x + 2.2, 1.2 + q.y * 0.12 + wob);
+  float rr = length(rc) * 6.5;
+  rr += 0.6 * vnoise2(vec2(rr * 0.4, 7.3));
+  float rrW = 6.5 * (abs(rc.x) * fw.x + abs(rc.y) * fw.y) / length(rc);
+  float fr = fract(rr);
+  float late = smoothstep(0.2, 0.95, fr) * smoothstep(1.0, 0.965, fr);
+  late *= mix(0.25, 1.0, vnoise2(vec2(floor(rr) * 1.7, 0.5)));
+  late = mix(late, 0.26, smoothstep(0.25, 0.8, rrW));
+  float tone = vnoise2(vec2(q.x * 0.8, q.y * 0.15));
+  float pore = smoothstep(0.6, 0.85, vnoise2(vec2(q.x * 220.0, q.y * 25.0)));
+  pore = mix(pore, 0.18, smoothstep(0.35, 0.95, max(fw.x * 220.0, fw.y * 25.0)));
+  return clamp(0.62 - 0.38 * late + (tone - 0.5) * 0.45 - 0.14 * pore, 0.0, 1.0);
+}
+// grained below 1 is the table seen through the water: the lens shrinks it, so only the broad figure
+// shows, fading out toward the rim
 vec3 shadeTable(vec3 p, vec3 V, float grained) {
   vec3 n = vec3(0.0, 1.0, 0.0);
-  vec2 g = p.xz * vec2(1.0, 7.0);
-  float grain = 0.5;
-  if (grained > 0.0) {
-    float fine = grained >= 1.0 ? vnoise2(g * 9.0) : 0.5;
-    grain = mix(0.5, vnoise2(g * 2.5 + vnoise2(g * 0.6) * 3.0) * 0.6 + fine * 0.4, grained);
-  }
+  float grain = 0.51;
+  if (grained > 0.0) grain = mix(0.51, tableGrain(p.xz, grained >= 1.0 ? tableFw : vec2(1.0)), min(grained, 1.0));
   vec3 alb = mix(vec3(0.05, 0.026, 0.014), vec3(0.11, 0.058, 0.03), grain);
   float dc = length(p.xz - uC.xz);
   float ao = mix(0.18, 1.0, smoothstep(0.96, 1.5, dc)) * mix(0.75, 1.0, smoothstep(1.0, 2.6, dc));
@@ -735,6 +755,8 @@ vec3 shadeTable(vec3 p, vec3 V, float grained) {
   float rb = length((p + R * clamp((COLLAR_Y - p.y) / max(R.y, 1e-3) * 0.5, 0.0, 10.0)).xz - uC.xz);
   refl *= mix(0.15, 1.0, smoothstep(0.75, 1.0, rb));
   col += refl * F * ao;
+  // the foot's rounded lip closes on the table at r 0.97, leaving a crease no light reaches
+  col *= mix(0.03, 1.0, smoothstep(0.975, 1.035, dc));
   float far = smoothstep(4.0, 14.0, length(p.xz - uC.xz));
   return mix(col, envL(normalize(p - uEye), 4.0) * 0.6, far);
 }
@@ -773,6 +795,8 @@ void main() {
   vec3 rd = normalize(b.xyz / b.w - ro);
   float t = rd.y < 0.0 ? (TABLE_Y + uC.y - ro.y) / rd.y : -1.0;
   vec3 p = ro + rd * t;
+  // taken before the branch, where derivatives are still defined
+  tableFw = fwidth(p.xz);
   vec3 room = bicubic(uBg, equirect(normalize(rd + vec3(0.0, uBgLift, 0.0)))) * uRoom;
   // the far edge of the table is well behind the focus, so it melts into the room
   float e = t > 0.0 ? smoothstep(TABLE_BACK - 0.9, TABLE_BACK + 0.7, p.z - uC.z) : 0.0;
@@ -929,8 +953,7 @@ vec3 tableOr(vec3 p, vec3 d, vec3 sky, bool lit, float grain) {
   if (rq < 1.0) c = vec3(0.05, 0.028, 0.016) * (shIrr(normalize(vec3(q.x - uC.x, 0.4, q.z - uC.z))) + uGlow);
   else if (lit) c = shadeTable(q, -d, grain);
   else {
-    vec2 g = q.xz * vec2(1.0, 7.0);
-    vec3 alb = mix(vec3(0.05, 0.026, 0.014), vec3(0.11, 0.058, 0.03), vnoise2(g * 2.5) * 0.6 + 0.2);
+    vec3 alb = mix(vec3(0.05, 0.026, 0.014), vec3(0.11, 0.058, 0.03), tableGrain(q.xz, vec2(1.0)));
     c = alb * (shIrr(vec3(0.0, 1.0, 0.0)) * mix(0.25, 1.0, smoothstep(0.96, 1.5, rq)) + uGlow * 0.6);
   }
   return mix(sky, c, e);

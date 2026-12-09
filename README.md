@@ -58,7 +58,8 @@ So the grains land on a finely modelled miniature and light it as they settle, a
 I collected photos of real snow globes to compare against (they are not in the repo) and noted what made them real. The page has each of these:
 - **Thick glass** with an inner and an outer surface, reflecting a real room (a CC0 Christmas studio HDRI) with a bright Fresnel edge all the way round.
 - **Water that bends and magnifies** the scene, so the miniature shifts and swells as you turn the globe. The water is a ball lens, so the room behind comes through it upside down and sharp while the same room around the globe is out of focus. Near the rim the light leaves the back of the glass at a grazing angle and much of it reflects back in, so a squeezed mirror copy of the contents hugs the edge, and snowflakes there are flattened along the radius.
-- **A turned walnut base** with a brass collar, a seal where the glass meets it, and a soft contact shadow on the table.
+- **A turned walnut base** with a brass collar, a seal where the glass meets it, a tight crease where its foot meets the table, and a soft shadow around it.
+- **A real table to focus on.** It's a flat-sawn walnut board with its grain running away from the camera: rings that arch, stripes of different strength, and pores. The grain is sharp at the foot of the base and softens as it goes away in front and behind, so the plane of focus shows. Detail finer than a pixel fades to its average, so the grain never shimmers.
 - **Light from inside** spilling on to the base and the table, plus caustics: the globe focuses the room's key light into a bright patch on the table.
 - **A camera with depth of field**, so the room behind and the front of the table fall softly out of focus.
 - **Tight bloom.** Only the brightest points bloom, and only a little, because a haze over everything hides the glass.
@@ -93,7 +94,7 @@ If frames keep running over about 20 ms, a governor lowers the pixel ratio a qua
 - **Without dragging:** a tap or click on either side of the globe turns it a step, and the Shake button shakes it.
 - **Text alternative:** the globe is a labelled group described by one sentence for the scene, and a polite live region announces each scene change.
 - **Reduced motion:** no arrival, fill, whirl or spin. The resting scene is drawn once with the snow still. Shake cross-fades to a new still arrangement of the snow, and a scene change cross-fades too. The hint stops offering a flick.
-- **No WebGL2:** a still picture of the resting cottage, which only visitors without WebGL2 download.
+- **No WebGL2:** a still picture of the resting cottage, with a portrait version for tall screens so a phone shows the whole globe. Only visitors without WebGL2 download it.
 - **Contrast:** every text pair passes. The lowest is the hint over the canvas, at 6.84:1, measured on the actual frames under it across the whole show. See DESIGN.md for the method.
 
 ### Out of scope
